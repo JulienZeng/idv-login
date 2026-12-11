@@ -245,6 +245,9 @@ class ComHost:
         sub(page.web18,'LaunchingExternalUriScheme','ICoreWebView2LaunchingExternalUriSchemeEventHandler',external)
         sub(web,'SourceChanged','ICoreWebView2SourceChangedEventHandler',
             lambda s,a:self.emit('url',page_id=page.id,url=text(s,'get_Source'),navigation_id=page.navigation))
+        sub(web,'ContentLoading','ICoreWebView2ContentLoadingEventHandler',
+            lambda s,a:self.emit('content_loading',page_id=page.id,url=text(s,'get_Source'),
+                                navigation_id=a.get_NavigationId(),is_error_page=bool(a.get_IsErrorPage())))
         sub(web,'NavigationCompleted','ICoreWebView2NavigationCompletedEventHandler',
             lambda s,a:self.emit('loaded',page_id=page.id,success=bool(a.get_IsSuccess()),navigation_id=a.get_NavigationId(),web_error=a.get_WebErrorStatus()))
         sub(web,'WebMessageReceived','ICoreWebView2WebMessageReceivedEventHandler',lambda s,a:self.message(page,a))

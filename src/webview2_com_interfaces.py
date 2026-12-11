@@ -37,6 +37,12 @@ class ICoreWebView2CapturePreviewCompletedHandler(IUnknown):
 class ICoreWebView2ClearBrowsingDataCompletedHandler(IUnknown):
     _iid_ = GUID("{e9710a06-1d1d-49b2-8234-226f35846ae5}")
 
+class ICoreWebView2ContentLoadingEventArgs(IUnknown):
+    _iid_ = GUID("{0c8a1275-9b6b-4901-87ad-70df25bafa6e}")
+
+class ICoreWebView2ContentLoadingEventHandler(IUnknown):
+    _iid_ = GUID("{364471e7-f2be-4910-bdba-d72077d51c4b}")
+
 class ICoreWebView2Controller(IUnknown):
     _iid_ = GUID("{4d00c0d1-9434-4eb6-8078-8697a560334f}")
 
@@ -126,6 +132,9 @@ class ICoreWebView2Frame7(ICoreWebView2Frame6):
 
 class ICoreWebView2FrameChildFrameCreatedEventHandler(IUnknown):
     _iid_ = GUID("{569e40e7-46b7-563d-83ae-1073155664d7}")
+
+class ICoreWebView2FrameContentLoadingEventHandler(IUnknown):
+    _iid_ = GUID("{0d6156f2-d332-49a7-9e03-7d8f2feeee54}")
 
 class ICoreWebView2FrameCreatedEventArgs(IUnknown):
     _iid_ = GUID("{4d6e7b5e-9baa-11eb-a8b3-0242ac130003}")
@@ -308,8 +317,8 @@ ICoreWebView2._methods_ = [
     COMMETHOD([], HRESULT, "_reserved_ICoreWebView2_3"),
     COMMETHOD([], HRESULT, 'add_NavigationStarting' , (['in'], POINTER(ICoreWebView2NavigationStartingEventHandler), 'eventHandler'), (['out'], POINTER(EventRegistrationToken), 'token')),
     COMMETHOD([], HRESULT, 'remove_NavigationStarting' , (['in'], EventRegistrationToken, 'token')),
-    COMMETHOD([], HRESULT, "_reserved_ICoreWebView2_6"),
-    COMMETHOD([], HRESULT, "_reserved_ICoreWebView2_7"),
+    COMMETHOD([], HRESULT, 'add_ContentLoading' , (['in'], POINTER(ICoreWebView2ContentLoadingEventHandler), 'eventHandler'), (['out'], POINTER(EventRegistrationToken), 'token')),
+    COMMETHOD([], HRESULT, 'remove_ContentLoading' , (['in'], EventRegistrationToken, 'token')),
     COMMETHOD([], HRESULT, 'add_SourceChanged' , (['in'], POINTER(ICoreWebView2SourceChangedEventHandler), 'eventHandler'), (['out'], POINTER(EventRegistrationToken), 'token')),
     COMMETHOD([], HRESULT, 'remove_SourceChanged' , (['in'], EventRegistrationToken, 'token')),
     COMMETHOD([], HRESULT, "_reserved_ICoreWebView2_10"),
@@ -385,6 +394,15 @@ ICoreWebView2CapturePreviewCompletedHandler._methods_ = [
 
 ICoreWebView2ClearBrowsingDataCompletedHandler._methods_ = [
     COMMETHOD([], HRESULT, 'Invoke' , (['in'], HRESULT, 'errorCode')),
+]
+
+ICoreWebView2ContentLoadingEventArgs._methods_ = [
+    COMMETHOD([], HRESULT, 'get_IsErrorPage' , (['out'], POINTER(c_int32), 'value')),
+    COMMETHOD([], HRESULT, 'get_NavigationId' , (['out'], POINTER(c_uint64), 'value')),
+]
+
+ICoreWebView2ContentLoadingEventHandler._methods_ = [
+    COMMETHOD([], HRESULT, 'Invoke' , (['in'], POINTER(ICoreWebView2), 'sender'), (['in'], POINTER(ICoreWebView2ContentLoadingEventArgs), 'args')),
 ]
 
 ICoreWebView2Controller._methods_ = [
@@ -543,8 +561,8 @@ ICoreWebView2Frame._methods_ = [
 ICoreWebView2Frame2._methods_ = [
     COMMETHOD([], HRESULT, 'add_NavigationStarting' , (['in'], POINTER(ICoreWebView2FrameNavigationStartingEventHandler), 'eventHandler'), (['out'], POINTER(EventRegistrationToken), 'token')),
     COMMETHOD([], HRESULT, 'remove_NavigationStarting' , (['in'], EventRegistrationToken, 'token')),
-    COMMETHOD([], HRESULT, "_reserved_ICoreWebView2Frame2_2"),
-    COMMETHOD([], HRESULT, "_reserved_ICoreWebView2Frame2_3"),
+    COMMETHOD([], HRESULT, 'add_ContentLoading' , (['in'], POINTER(ICoreWebView2FrameContentLoadingEventHandler), 'eventHandler'), (['out'], POINTER(EventRegistrationToken), 'token')),
+    COMMETHOD([], HRESULT, 'remove_ContentLoading' , (['in'], EventRegistrationToken, 'token')),
     COMMETHOD([], HRESULT, 'add_NavigationCompleted' , (['in'], POINTER(ICoreWebView2FrameNavigationCompletedEventHandler), 'eventHandler'), (['out'], POINTER(EventRegistrationToken), 'token')),
     COMMETHOD([], HRESULT, 'remove_NavigationCompleted' , (['in'], EventRegistrationToken, 'token')),
     COMMETHOD([], HRESULT, "_reserved_ICoreWebView2Frame2_6"),
@@ -581,6 +599,10 @@ ICoreWebView2Frame7._methods_ = [
 
 ICoreWebView2FrameChildFrameCreatedEventHandler._methods_ = [
     COMMETHOD([], HRESULT, 'Invoke' , (['in'], POINTER(ICoreWebView2Frame), 'sender'), (['in'], POINTER(ICoreWebView2FrameCreatedEventArgs), 'args')),
+]
+
+ICoreWebView2FrameContentLoadingEventHandler._methods_ = [
+    COMMETHOD([], HRESULT, 'Invoke' , (['in'], POINTER(ICoreWebView2Frame), 'sender'), (['in'], POINTER(ICoreWebView2ContentLoadingEventArgs), 'args')),
 ]
 
 ICoreWebView2FrameCreatedEventArgs._methods_ = [

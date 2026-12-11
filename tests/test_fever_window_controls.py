@@ -154,7 +154,7 @@ class ControlActionTests(unittest.TestCase):
 const vm = require('vm');
 const source = require('fs').readFileSync(0, 'utf8');
 function run(origin, path, inFrame) {
-  const requests = [], callbacks = {}, buttons = ['minimize','maximize','close'].map(action => ({
+  const messages = [], callbacks = {}, buttons = ['minimize','maximize','close'].map(action => ({
     dataset: {action}, addEventListener(name, handler) { this[name] = handler; }
   }));
   const document = {body:{children:[], appendChild(x) {this.children.push(x);}},
@@ -162,25 +162,24 @@ function run(origin, path, inFrame) {
       return {style:{}, attachShadow() {return {set innerHTML(v) {}, querySelectorAll() {return buttons;}};}};
     }};
   const win = {}; win.top = inFrame ? {} : win;
+  win.chrome = {webview:{postMessage(value) {messages.push(value);}}};
   const context = {window:win, document, location:{origin, pathname:path},
-    fetch:(url, init) => {requests.push({url, init}); return Promise.resolve({});},
+    fetch:() => {throw Error('window controls depend on unavailable backend');},
     JSON};
   vm.runInNewContext(source, context);
   if (callbacks.DOMContentLoaded) callbacks.DOMContentLoaded();
-  return {document, requests, buttons};
+  return {document, messages, buttons};
 }
 for (const x of [run('https://evil.invalid','/index.html',false),
   run('https://idv-ui.invalid','/other',false), run('https://idv-ui.invalid','/index.html',true)]) {
-  if (x.document.body.children.length || x.requests.length) throw Error('untrusted frame installed controls');
+  if (x.document.body.children.length || x.messages.length) throw Error('untrusted frame installed controls');
 }
 const x = run('https://idv-ui.invalid','/index.html',false);
 if (x.document.body.children.length !== 1) throw Error('controls not installed');
 for (const button of x.buttons) { let stopped=false; button.click({stopPropagation(){stopped=true;}}); if (!stopped) throw Error('click bubbled'); }
-if (x.requests.length !== 3) throw Error('wrong request count');
+if (x.messages.length !== 3) throw Error('wrong message count');
 for (let i=0;i<3;i++) {
- const req=x.requests[i];
- if (req.url !== '/_idv-login/webview2/window-controls' || req.init.method !== 'POST'
-     || JSON.parse(req.init.body).action !== x.buttons[i].dataset.action) throw Error('incorrect action');
+ if (x.messages[i].__idv_window_control__ !== x.buttons[i].dataset.action) throw Error('incorrect action');
 }
 '''
         subprocess.run([shutil.which('node'), '-e', harness], input=fever_uimgr.WINDOW_CONTROLS_SCRIPT,

@@ -152,6 +152,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windowless startup check failed ($LASTEXITCODE)" }
         shell: pwsh
 
+      - name: Check repeated WebView2 close and reopen
+        timeout-minutes: 10
+        run: |
+          .\dist\python-embed\python.exe -B -u -X faulthandler tools/smoke_windows_fever.py
+          if ($LASTEXITCODE -ne 0) { throw "WebView2 lifecycle check failed ($LASTEXITCODE)" }
+        shell: pwsh
+
       - name: Record verification from the final staged application
         run: |
           $commitSha = git rev-parse HEAD

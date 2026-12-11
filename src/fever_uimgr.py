@@ -42,9 +42,8 @@ WINDOW_CONTROLS_SCRIPT = r"""(() => {
     root.querySelectorAll('button').forEach(button => {
       button.addEventListener('click', event => {
         event.stopPropagation();
-        fetch('/_idv-login/webview2/window-controls', {method:'POST',
-          headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({action:button.dataset.action})}).catch(() => {});
+        // Window controls must keep working even if the local API is unavailable.
+        window.chrome.webview.postMessage({__idv_window_control__:button.dataset.action});
       });
     });
     document.body.appendChild(host);
@@ -256,13 +255,16 @@ class FeverWindow(_WindowsFramelessWindow):
             query['game_id'] = game_id
         if initial_view:
             query['view'] = initial_view
-        self._pending_url = ENTRY + ('?' + urlencode(query) if query else '')
+        # A tray reopen only reveals the existing page. Reloading on every open
+        # loses UI state and can overlap an in-flight navigation.
+        if query:
+            self._pending_url = ENTRY + '?' + urlencode(query)
         self.showNormal() if self.isMinimized() else self.show()
         self.raise_(); self.activateWindow()
         if self.host and self._ready and not self._closing_host:
-            self._document_url = ''
-            self._navigation_id = None
-            if self._call_host('visible', True):
+            if self._call_host('visible', True) and query:
+                self._document_url = ''
+                self._navigation_id = None
                 self._call_host('navigate', 1, self._pending_url)
         self._window_controls.raise_()
 
@@ -309,10 +311,13 @@ class FeverWindow(_WindowsFramelessWindow):
             if data.get('allowed') and data.get('kind') not in ('popup', 'external'):
                 self._document_url = ''
                 self._navigation_id = data.get('navigation_id')
-        elif name == 'url' and data.get('page_id') == 1:
+        elif name in ('url', 'content_loading') and data.get('page_id') == 1:
             if self._navigation_id is None or data.get('navigation_id') != self._navigation_id:
                 return
-            self._document_url = data.get('url', '') if trusted_document(data.get('url', '')) else ''
+            # SourceChanged is absent for same-URL reloads. ContentLoading runs
+            # before page scripts and supplies the committed URL + navigation ID.
+            url = data.get('url', '')
+            self._document_url = url if not data.get('is_error_page') and trusted_document(url) else ''
         elif name == 'resource_request':
             self._request(data)
         elif name == 'loaded' and data.get('page_id') == 1:
@@ -329,6 +334,18 @@ class FeverWindow(_WindowsFramelessWindow):
         elif name == 'page':
             if data.get('page_id', 1) != 1:
                 self._call_host('close_page', data['page_id'])
+        elif name == 'message':
+            # Source and frame identity come from WebView2, not the JS payload.
+            # Only these three window operations bypass the local HTTP bridge.
+            if (data.get('page_id') != 1 or data.get('is_frame') is not False
+                    or not trusted_document(data.get('source', ''))):
+                return
+            value = data.get('value')
+            action = value.get('__idv_window_control__') if isinstance(value, dict) else None
+            actions = {'minimize': self.showMinimized, 'maximize': self.toggle_maximized,
+                       'close': self.close}
+            if isinstance(action, str) and action in actions:
+                QTimer.singleShot(0, actions[action])
         elif name == 'console':
             if data.get('page_id') == 1 and not data.get('is_frame') and trusted_document(data.get('source', '')):
                 level = data.get('level') if data.get('level') in ('warn', 'error') else 'debug'
