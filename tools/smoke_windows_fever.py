@@ -67,8 +67,11 @@ def main():
             time.sleep(.01)
         raise AssertionError('Timed out: ' + label)
 
+    config = {}
     with tempfile.TemporaryDirectory(prefix='idv-fever-smoke-') as directory, patch.dict(sys.modules, {
-        'envmgr': SimpleNamespace(genv=SimpleNamespace(get=lambda key, default=None: directory if key == 'FP_WORKDIR' else default)),
+        'envmgr': SimpleNamespace(genv=SimpleNamespace(
+            get=lambda key, default=None: directory if key == 'FP_WORKDIR' else config.get(key, default),
+            set=lambda key, value, *args: config.__setitem__(key, value))),
         'channel_relogin': SimpleNamespace(cancel_web_login=lambda task: None),
         'local_handler': SimpleNamespace(LocalRequestHandler=FixtureAPI),
     }), patch('fever_uimgr._minimize_console_window'):
