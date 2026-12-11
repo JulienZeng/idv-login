@@ -68,7 +68,7 @@ def main():
         raise AssertionError('Timed out: ' + label)
 
     with tempfile.TemporaryDirectory(prefix='idv-fever-smoke-') as directory, patch.dict(sys.modules, {
-        'envmgr': SimpleNamespace(genv=SimpleNamespace(get=lambda key: directory if key == 'FP_WORKDIR' else None)),
+        'envmgr': SimpleNamespace(genv=SimpleNamespace(get=lambda key, default=None: directory if key == 'FP_WORKDIR' else default)),
         'channel_relogin': SimpleNamespace(cancel_web_login=lambda task: None),
         'local_handler': SimpleNamespace(LocalRequestHandler=FixtureAPI),
     }), patch('fever_uimgr._minimize_console_window'):
@@ -135,6 +135,44 @@ def main():
             assert window._document_url == target
             print('PASS: explicit game navigation works and survives tray reopening', flush=True)
 
+            # Exercise the real OPPO bridge and login-browser shutdown without
+            # contacting OPPO or creating a real channel account.
+            import app_state
+            from channelHandler.oppoLogin.oppoChannel_windows import OppoLogin
+            app_state.app = app
+            app_state._ensure_invoker()
+            app.setProperty('_main_loop_running', True)
+            for _ in range(3):
+                completed = []
+                login = OppoLogin(start_url='about:blank')
+                login.webLogin(on_complete=completed.append)
+                browser = login._active_browser
+                wait_until(lambda: browser.session and browser.session._started, 'OPPO fixture ready')
+                browser.session._host.evaluate(1, """console.log('__OPPO_NATIVE_INVOKE__::' + JSON.stringify({
+                  method:'vip.onFinish', param:JSON.stringify({loginResp:{fixture:true}})
+                })); true""")
+                wait_until(lambda: bool(completed), 'OPPO completion and profile release', timeout=40)
+                assert completed == [{'fixture': True}], completed
+                assert browser.session._host_closed
+                manager.open_for_game()
+                wait_until(window.isVisible, 'launcher after OPPO completion')
+                assert window.host is host and window._failure is None
+                ping()
+            print('PASS: 3 real OPPO bridge completion/shutdown cycles keep the launcher connected', flush=True)
+
+            # Kill only this temporary test page's renderer, then use the native
+            # retry button to verify profile release and a fresh working host.
+            host.call_devtools(1, 'Page.crash', {})
+            wait_until(lambda: window._failure is not None, 'renderer crash notice')
+            wait_until(lambda: window._retry_button.isEnabled(), 'crashed profile release', timeout=40)
+            assert 'renderer_exited' in window._failure_text.text()
+            window._retry_button.click()
+            wait_until(lambda: manager._window is not window and manager._window._ready, 'retry new WebView2')
+            window, host = manager._window, manager._window.host
+            wait_until(lambda: window._document_url == ENTRY, 'recovered document')
+            wait_until(lambda: evaluate('window.probeStatus') == 200, 'recovered API')
+            print('PASS: real renderer crash reports its kind and retry restores the launcher', flush=True)
+
             FixtureAPI.unavailable = True
             ping(503)
             window._document_url = ''  # Reproduce the old invalid authorization state too.
@@ -144,6 +182,8 @@ def main():
         finally:
             if manager._window:
                 manager._window.hide()
+            from browser_runtime import BrowserRuntime
+            BrowserRuntime.shutdown()
             shutdown_hosts()
             app.processEvents()
 

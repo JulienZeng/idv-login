@@ -11,6 +11,7 @@ import json
 import base64
 import re
 import uuid
+import threading
 from typing import Any, Dict, Optional
 
 import channelmgr
@@ -324,11 +325,15 @@ class oppoChannel(channelmgr.channel):
             self.mark_manual_login_success(game_id or self.game_id)
             return True
         def _on_browser_done(resp):
-            try:
-                result = _process_resp(resp)
-            except Exception as error:
-                result = error
-            on_complete(result)
+            # Browser completion runs on Qt's GUI thread. OpenAccount performs
+            # network I/O, so leave the WebView2 message pump running throughout.
+            def authorize():
+                try:
+                    result = _process_resp(resp)
+                except Exception as error:
+                    result = error
+                app_state.run_on_main_thread(lambda: on_complete(result))
+            threading.Thread(target=authorize, name='oppo-authorize', daemon=True).start()
         try:
             if on_complete is not None:
                 self.oppoLogin.webLogin(consts=consts, on_complete=_on_browser_done)

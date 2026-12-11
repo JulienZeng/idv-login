@@ -91,6 +91,22 @@ class WindowLifecycleTests(unittest.TestCase):
             self.app.processEvents()
             self.assertTrue(self.window.isVisible())
 
+    def test_retry_waits_for_profile_release_and_uses_native_button(self):
+        self.window.manager.open_for_game = Mock()
+        self.window._event('error', dict(operation='renderer_exited', hresult=-2147467259))
+        self.assertFalse(self.window._retry_button.isEnabled())
+        self.assertIn('renderer_exited', self.window._failure_text.text())
+        self.window.host.close.assert_called_once()
+        self.window._event('closed', {'safe_to_release': True})
+        self.assertTrue(self.window._retry_button.isEnabled())
+        self.window._retry_button.click()
+        self.window.manager.open_for_game.assert_called_once_with()
+
+    def test_retry_cannot_reuse_unreleased_profile(self):
+        self.window._event('error', dict(operation='browser_exited', hresult=-2147467259))
+        self.window._event('closed', {'safe_to_release': False})
+        self.assertFalse(self.window._retry_button.isEnabled())
+
 
 if __name__ == '__main__':
     unittest.main()

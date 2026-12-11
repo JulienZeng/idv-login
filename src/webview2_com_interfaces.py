@@ -208,6 +208,9 @@ class ICoreWebView2PermissionRequestedEventHandler(IUnknown):
 class ICoreWebView2ProcessFailedEventArgs(IUnknown):
     _iid_ = GUID("{8155a9a4-1474-4a86-8cae-151b0fa6b8ca}")
 
+class ICoreWebView2ProcessFailedEventArgs2(ICoreWebView2ProcessFailedEventArgs):
+    _iid_ = GUID("{4dab9422-46fa-4c3e-a5d2-41d2071d3680}")
+
 class ICoreWebView2ProcessFailedEventHandler(IUnknown):
     _iid_ = GUID("{79e0aea4-990b-42d9-aa1d-0fcc2e5bc7f1}")
 
@@ -737,7 +740,14 @@ ICoreWebView2PermissionRequestedEventHandler._methods_ = [
 ]
 
 ICoreWebView2ProcessFailedEventArgs._methods_ = [
-    COMMETHOD([], HRESULT, "_reserved_ICoreWebView2ProcessFailedEventArgs_0"),
+    COMMETHOD([], HRESULT, 'get_ProcessFailedKind' , (['out'], POINTER(c_int32), 'value')),
+]
+
+ICoreWebView2ProcessFailedEventArgs2._methods_ = [
+    COMMETHOD([], HRESULT, 'get_Reason' , (['out'], POINTER(c_int32), 'reason')),
+    COMMETHOD([], HRESULT, 'get_ExitCode' , (['out'], POINTER(c_int32), 'exitCode')),
+    COMMETHOD([], HRESULT, "_reserved_ICoreWebView2ProcessFailedEventArgs2_2"),
+    COMMETHOD([], HRESULT, "_reserved_ICoreWebView2ProcessFailedEventArgs2_3"),
 ]
 
 ICoreWebView2ProcessFailedEventHandler._methods_ = [

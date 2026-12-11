@@ -163,6 +163,7 @@ class FeverWindow(_WindowsFramelessWindow):
         self._closing_host = False
         self._dialogs = set()
         self._failure = None
+        self._retry_button = None
         self._preparation = None
         self._setup_status = None
         self._ready = False
@@ -351,7 +352,10 @@ class FeverWindow(_WindowsFramelessWindow):
                 level = data.get('level') if data.get('level') in ('warn', 'error') else 'debug'
                 self.manager.ui_logger.debug('Fever WebUI console event: %s', level)
         elif name == 'error':
-            self._host_failed()
+            operation = data.get('operation', 'runtime')
+            code = data.get('hresult')
+            detail = f'（{operation}' + (f'，0x{code & 0xffffffff:08X}' if isinstance(code, int) else '') + '）'
+            self._host_failed('WebView2 运行失败' + detail + '。可重试打开界面；若仍失败，请反馈运行日志。')
         elif name == 'closed':
             self._ready = False
             self._document_url = ''
@@ -367,6 +371,8 @@ class FeverWindow(_WindowsFramelessWindow):
                 self.jobs.close()
             self.host = None
             self._closing_host = False
+            if self._retry_button is not None:
+                self._retry_button.setEnabled(True)
 
     def _request(self, data):
         rid = data['request_id']
@@ -464,6 +470,9 @@ class FeverWindow(_WindowsFramelessWindow):
             text.setTextFormat(Qt.TextFormat.PlainText)
             self._failure_text = text
             layout.addWidget(text)
+            self._retry_button = QPushButton('重新打开界面', self._failure)
+            self._retry_button.clicked.connect(lambda: self.manager.open_for_game())
+            layout.addWidget(self._retry_button)
             runtime_link = QPushButton('WebView2 官方运行时页面', self._failure)
             runtime_link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(RUNTIME_DOWNLOAD_URL)))
             layout.addWidget(runtime_link)
@@ -472,6 +481,8 @@ class FeverWindow(_WindowsFramelessWindow):
             layout.addWidget(close)
             self._layout.addWidget(self._failure)
         self._failure_text.setText(message)
+        # A new controller must wait until the old host releases its profile.
+        self._retry_button.setEnabled(self.host is None)
         if self.host and self._ready:
             self._call_host('visible', False)
         self.surface.hide()

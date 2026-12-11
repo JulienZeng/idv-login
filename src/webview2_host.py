@@ -17,6 +17,9 @@ MINIMUM_RUNTIME_MAJOR = 136
 from webview2_setup import MINIMUM_RUNTIME_VERSION
 _BODY_LIMIT = 8 * 1024 * 1024
 _live_hosts = set()
+_PROCESS_FAILURES = ('browser_exited', 'renderer_exited', 'renderer_unresponsive',
+                     'frame_renderer_exited', 'utility_exited', 'sandbox_helper_exited',
+                     'gpu_exited', 'ppapi_plugin_exited', 'ppapi_broker_exited', 'unknown_exited')
 
 _CONSOLE_BRIDGE = r"""(() => {
     const send = (level, args) => {
@@ -183,6 +186,24 @@ class WebView2Host(QObject):
             return
         if self._closing and event != "error":
             return
+        if event == "process_failed":
+            kind = data.get("kind")
+            label = _PROCESS_FAILURES[kind] if type(kind) is int and 0 <= kind < len(_PROCESS_FAILURES) else 'unknown'
+            logging.getLogger(__name__).warning(
+                "WebView2 process failure: kind=%s page=%s reason=%s exit_code=%s runtime=%s",
+                label, data.get("page_id"), data.get("reason"), data.get("exit_code"), data.get("runtime_version"))
+            if kind in (0, 1):
+                self._notify("error", {**data, "operation": label, "hresult": -2147467259})
+            else:
+                # GPU/utility processes restart themselves. In particular, a
+                # temporary renderer stall must not cancel an account login.
+                self._notify(event, data)
+            return
+        if event == "error":
+            logging.getLogger(__name__).error(
+                "WebView2 failure: operation=%s page=%s hresult=%s exception=%s stack=%s",
+                data.get("operation"), data.get("page_id"), data.get("hresult"),
+                data.get("exception"), data.get("stack"))
         if event == "result":
             item = self._requests.pop(data["request_id"], None)
             if item is not None:

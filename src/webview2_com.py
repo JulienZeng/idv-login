@@ -7,6 +7,7 @@ import mimetypes
 import re
 from pathlib import Path
 import time
+import traceback
 from urllib.parse import urlsplit, unquote
 import weakref
 from comtypes import COMObject, COMError
@@ -124,7 +125,12 @@ class ComHost:
 
     def error(self,operation,error=E_FAIL,page=1):
         hr=error if isinstance(error,int) else getattr(error,'hresult',E_FAIL)
-        self.emit('error',page_id=page,operation=operation,hresult=C.c_int32(hr).value)
+        detail={}
+        if isinstance(error,BaseException):
+            detail={'exception':type(error).__name__, 'stack':[
+                f'{Path(frame.filename).name}:{frame.lineno}:{frame.name}'
+                for frame in traceback.extract_tb(error.__traceback__)[-16:]]}
+        self.emit('error',page_id=page,operation=operation,hresult=C.c_int32(hr).value,**detail)
 
     def later(self,fn):
         def run():
@@ -205,6 +211,20 @@ class ComHost:
         self.emit('message',page_id=page.id,source=text(args,'get_Source'),
                   value=json_value(text(args,'get_WebMessageAsJson')),is_frame=frame)
 
+    def process_failed(self,page,args):
+        if self.closing or page.closed:return
+        kind=args.get_ProcessFailedKind()
+        reason=exit_code=None
+        try:
+            details=args.QueryInterface(I.ICoreWebView2ProcessFailedEventArgs2)
+            reason=details.get_Reason();exit_code=details.get_ExitCode()
+        except COMError:
+            pass
+        # Do not tear down the controller here. GPU/utility failures recover
+        # inside WebView2; the owner decides how to recover a fatal main process.
+        self.emit('process_failed',page_id=page.id,kind=kind,reason=reason,
+                  exit_code=exit_code,runtime_version=self.runtime)
+
     def track_frame(self,page,frame):
         f=frame.QueryInterface(I.ICoreWebView2Frame2);f7=frame.QueryInterface(I.ICoreWebView2Frame7)
         subscriptions=[];page.frames.append(subscriptions)
@@ -259,9 +279,7 @@ class ComHost:
             pid=self.next_page;self.next_page+=1;self.create_page(pid,'',args,opener=page.id)
         sub(web,'NewWindowRequested','ICoreWebView2NewWindowRequestedEventHandler',popup)
         sub(web,'WindowCloseRequested','ICoreWebView2WindowCloseRequestedEventHandler',lambda s,a:self.later(lambda:self.close_page(page.id)))
-        def failed(sender,args):
-            self.error('browser_process',page=page.id);self.later(lambda:self.close_page(page.id))
-        sub(web,'ProcessFailed','ICoreWebView2ProcessFailedEventHandler',failed)
+        sub(web,'ProcessFailed','ICoreWebView2ProcessFailedEventHandler',lambda s,a:self.process_failed(page,a))
         sub(web,'PermissionRequested','ICoreWebView2PermissionRequestedEventHandler',lambda s,a:a.put_State(2))
         sub(page.web4,'DownloadStarting','ICoreWebView2DownloadStartingEventHandler',lambda s,a:a.put_Cancel(True))
 

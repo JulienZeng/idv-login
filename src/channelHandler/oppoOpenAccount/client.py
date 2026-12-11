@@ -62,7 +62,8 @@ class OppoSecureSession:
         url = self.base_url.rstrip("/") + "/" + path.lstrip("/")
         body_json = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":"))
         headers = self._build_plain_headers()
-        r = self.http.post(url, data=body_json, headers=headers, verify=should_verify_ssl())
+        r = self.http.post(url, data=body_json, headers=headers, verify=should_verify_ssl(),
+                           timeout=(10, 30))
 
         new_ticket = r.headers.get("X-Session-Ticket")
         if isinstance(new_ticket, str) and new_ticket:
