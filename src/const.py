@@ -793,7 +793,7 @@ html = r"""<!DOCTYPE html>
                                 uuidCell.innerHTML = `<span class="badge bg-light text-dark">${channel.uuid}</span>`;
                                 uuidCell.title = channel.uuid;
                                 
-                                row.insertCell().innerHTML = channel.name;
+                                row.insertCell().textContent = channel.name;
                                 row.insertCell().innerHTML = `<small>${timeStampToLocalTime(channel.last_login_time)}</small>`;
                                 
                                 var actionsCell = row.insertCell();

@@ -722,6 +722,7 @@
                                     <i class="bi bi-person-plus me-1"></i>手动登录
                                 </button>
                             </div>
+                            <p class="form-text mb-0">OPPO 手动登录后可多选小号，每个小号分别保存，之后在登录页点选对应记录。</p>
                         </div>
                         <div class="mb-3">
                             <p class="mb-1">当前自动登录账号：</p>
@@ -2445,7 +2446,7 @@
                                 uuidCell.innerHTML = `<span class="badge bg-light text-dark">${channel.uuid}</span>`;
                                 uuidCell.title = channel.uuid;
 
-                                row.insertCell().innerHTML = channel.name;
+                                row.insertCell().textContent = channel.name;
                                 row.insertCell().innerHTML = `<small>${timeStampToLocalTime(channel.last_login_time)}</small>`;
 
                                 var actionsCell = row.insertCell();

@@ -9,8 +9,10 @@ from __future__ import annotations
 import time
 import json
 import base64
+import copy
 import re
 import uuid
+import threading
 from typing import Any, Dict, Optional
 
 import channelmgr
@@ -89,6 +91,18 @@ def _merge_dict_inplace(dst: Dict[str, Any], src: Dict[str, Any]) -> Dict[str, A
         if v is not None:
             dst[k] = v
     return dst
+
+
+def _account_labels(accounts):
+    labels = []
+    for index, account in enumerate(accounts, 1):
+        name = str(account.get("account_name") or "").strip()
+        if not name or name.startswith("GU"):
+            name = f"默认账号{index}"
+        labels.append(name)
+    # Keep identically named subaccounts distinguishable without exposing IDs.
+    return [f"{name}（{index}）" if labels.count(name) > 1 else name
+            for index, name in enumerate(labels, 1)]
 
 
 class oppoChannel(channelmgr.channel):
@@ -324,11 +338,14 @@ class oppoChannel(channelmgr.channel):
             self.mark_manual_login_success(game_id or self.game_id)
             return True
         def _on_browser_done(resp):
-            try:
-                result = _process_resp(resp)
-            except Exception as error:
-                result = error
-            on_complete(result)
+            # Keep the browser's GUI callback free while OpenAccount authorizes.
+            def authorize():
+                try:
+                    result = _process_resp(resp)
+                except Exception as error:
+                    result = error
+                app_state.run_on_main_thread(lambda: on_complete(result))
+            threading.Thread(target=authorize, name='oppo-authorize', daemon=True).start()
         try:
             if on_complete is not None:
                 self.oppoLogin.webLogin(consts=consts, on_complete=_on_browser_done)
@@ -437,7 +454,7 @@ class oppoChannel(channelmgr.channel):
             raise RuntimeError("未找到 secondaryToken（loginResp.secondaryTokenMap 为空）")
         return secondary_token, client.user_login(pkg_name=pkg_name, secondary_token=secondary_token)
 
-    def _get_session(self, user_id: str, game_id: str, *, interactive=True):
+    def _get_gamesdk_accounts(self, game_id: str, *, interactive=True):
         short_game_id = getShortGameId(game_id or self.game_id)
         if not short_game_id:
             raise ValueError("OPPO 缺少 game_id")
@@ -527,124 +544,6 @@ class oppoChannel(channelmgr.channel):
         if not accounts:
             raise RuntimeError("gamesdk 未返回任何角色/账号")
 
-        # 选角：若指定 chosen_account_id 则优先；否则按 login_time 最大；再兜底取第一个
-        chosen = None
-        target_id = str(user_id or self.chosen_account_id)
-        if target_id:
-            for a in accounts:
-                if str(a.get("account_id") or "").strip() == target_id:
-                    chosen = a
-                    break
-
-        if user_id and chosen is None:
-            raise ValueError("OPPO 未返回本次登录指定的账号")
-
-        if chosen is None and len(accounts) > 1:
-            if not interactive:
-                return False
-            # 多账号且未指定默认：弹 Qt 菜单让用户选 accountName；是否记住由勾选框决定
-            def _label_for(a: Dict[str, Any], default_idx: int) -> str:
-                name = str(a.get("account_name") or "").strip()
-                if name.startswith("GU"):
-                    return f"默认账号{default_idx}"
-                return name or str(a.get("account_id") or "").strip()
-
-            labels: list[str] = []
-            label_to_account: Dict[str, Dict[str, Any]] = {}
-            gu_i = 0
-            for a in accounts:
-                name = str(a.get("account_name") or "").strip()
-                if name.startswith("GU"):
-                    gu_i += 1
-                    label = _label_for(a, gu_i)
-                else:
-                    label = _label_for(a, 0)
-
-                # 防止重名覆盖
-                if label in label_to_account:
-                    label = f"{label} ({str(a.get('account_id') or '').strip()})"
-
-                labels.append(label)
-                label_to_account[label] = a
-
-            from PyQt6.QtWidgets import (
-                QApplication,
-                QCheckBox,
-                QDialog,
-                QDialogButtonBox,
-                QLabel,
-                QListWidget,
-                QWidget,
-            )
-
-            app_inst = QApplication.instance()
-            if app_inst is None:
-                import sys
-
-                app_inst = QApplication(sys.argv)
-
-            parent = QWidget()
-            dialog = QDialog(parent)
-            dialog.setWindowTitle("选择账号")
-            from native_ui.dialogs import configure_account_list, dialog_layout, primary_button
-            layout = dialog_layout(dialog)
-            layout.addWidget(QLabel("请选择要使用的账号："))
-
-            lst = QListWidget(dialog)
-            configure_account_list(lst, len(labels))
-            for label in labels:
-                lst.addItem(label)
-            lst.setCurrentRow(0)
-            layout.addWidget(lst)
-
-            remember_cb = QCheckBox("下次自动登录此角色", dialog)
-            remember_cb.setChecked(False)
-            layout.addWidget(remember_cb)
-
-            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-            buttons.layout().setSpacing(8)
-            primary_button(buttons.button(QDialogButtonBox.StandardButton.Ok))
-            buttons.button(QDialogButtonBox.StandardButton.Ok).setText("确认")
-            buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
-            buttons.accepted.connect(dialog.accept)
-            buttons.rejected.connect(dialog.reject)
-            layout.addWidget(buttons)
-
-            self._active_dialog = dialog
-            try:
-                if dialog.exec() != QDialog.DialogCode.Accepted:
-                    return None
-            finally:
-                self._active_dialog = None
-
-            row = lst.currentRow()
-            if row < 0:
-                raise RuntimeError("未选择任何账号")
-
-            picked_label = labels[row]
-            chosen = label_to_account[picked_label]
-
-            if remember_cb.isChecked():
-                chosen_id = str(chosen.get("account_id") or "").strip()
-                if chosen_id:
-                    self.chosen_account_id = chosen_id
-
-        if chosen is None:
-            # 单账号（或有默认但没匹配到）时：按 login_time 最大；再兜底取第一个
-            chosen = sorted(accounts, key=lambda x: int(x.get("login_time") or 0), reverse=True)[0]
-
-        account_id = str(chosen.get("account_id") or "").strip()
-        if not account_id:
-            raise RuntimeError("gamesdk 返回的 account_id 为空")
-
-        self.oppo_open_account["chosen_account"] = {
-            "account_id": account_id,
-            "role_id": str(chosen.get("role_id") or "").strip(),
-            "role_name": str(chosen.get("role_name") or "").strip(),
-            "realm_id": str(chosen.get("realm_id") or "").strip(),
-            "realm_name": str(chosen.get("realm_name") or "").strip(),
-        }
-
         age = 0
         if isinstance(user_dto, dict):
             try:
@@ -655,12 +554,163 @@ class oppoChannel(channelmgr.channel):
         extra_data = json.dumps({"adv_channel": "0", "adid": "0"}, ensure_ascii=False)
         realname = json.dumps({"realname_type": 0, "age": age}, ensure_ascii=False)
 
-        if user_id and account_id != str(user_id):
-            raise ValueError("OPPO 返回的账号与请求不一致")
-        self.observe_sdkuid(account_id, game_id)
-        return {"sdkuid": account_id, "sessionid": ticket,
-                "sdk_version": str(profile.sdkversion),
-                "extra_data": extra_data, "realname": realname}
+        return ({"sessionid": ticket, "sdk_version": str(profile.sdkversion),
+                 "extra_data": extra_data, "realname": realname}, accounts)
+
+    def _select_accounts(self, accounts, *, multiple=False):
+        from PyQt6.QtCore import Qt, QTimer
+        from PyQt6.QtWidgets import (
+            QApplication, QDialog, QDialogButtonBox, QLabel, QListWidget,
+            QListWidgetItem,
+        )
+        from native_ui.dialogs import configure_account_list, dialog_layout, primary_button
+
+        app_inst = QApplication.instance()
+        if app_inst is None:
+            import sys
+            app_inst = QApplication(sys.argv)
+        dialog = QDialog(QApplication.activeWindow())
+        dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+        dialog.setWindowTitle("保存 OPPO 小号" if multiple else "选择 OPPO 小号")
+        layout = dialog_layout(dialog)
+        hint = QLabel(f"当前游戏返回 {len(accounts)} 个小号。勾选要保存的小号（可多选），每个小号将单独显示在登录页。"
+                      if multiple else "请选择此条记录要绑定的小号：")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        lst = QListWidget(dialog)
+        configure_account_list(lst, len(accounts))
+        for index, label in enumerate(_account_labels(accounts)):
+            item = QListWidgetItem(label, lst)
+            if multiple:
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if index == 0 else Qt.CheckState.Unchecked)
+        lst.setCurrentRow(0)
+        layout.addWidget(lst)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.layout().setSpacing(8)
+        ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        primary_button(ok)
+        ok.setText("保存所选小号" if multiple else "确认")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        if multiple:
+            lst.itemChanged.connect(lambda _: ok.setEnabled(any(
+                lst.item(i).checkState() == Qt.CheckState.Checked for i in range(lst.count()))))
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        self._active_dialog = dialog
+        def foreground():
+            if self._active_dialog is dialog:
+                dialog.raise_()
+                dialog.activateWindow()
+        QTimer.singleShot(0, foreground)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            if multiple:
+                return [account for index, account in enumerate(accounts)
+                        if lst.item(index).checkState() == Qt.CheckState.Checked]
+            row = lst.currentRow()
+            return [accounts[row]] if 0 <= row < len(accounts) else None
+        finally:
+            self._active_dialog = None
+            dialog.deleteLater()
+
+    def _bind_account(self, account, game_id, label):
+        account_id = str(account.get("account_id") or "").strip()
+        if not account_id:
+            raise ValueError("OPPO 小号身份为空")
+        self.chosen_account_id = account_id
+        self.game_id = getShortGameId(game_id)
+        self.crossGames = False
+        self.oppo_open_account["chosen_account"] = {
+            key: str(account.get(key) or "").strip()
+            for key in ("account_id", "account_name", "role_id", "role_name", "realm_id", "realm_name")
+        }
+        if self.name == self.uuid:
+            self.name = label
+        self.observe_sdkuid(account_id, self.game_id)
+
+    def _get_session(self, user_id: str, game_id: str, *, interactive=True):
+        game = getShortGameId(game_id or self.game_id)
+        if self.chosen_account_id and self.game_id and game != getShortGameId(self.game_id):
+            raise ValueError("OPPO 小号记录与当前游戏不匹配，请为此游戏重新导入")
+        result = self._get_gamesdk_accounts(game, interactive=interactive)
+        if result is None or result is False:
+            return result
+        session, accounts = result
+        target_id = str(user_id or self.chosen_account_id)
+        chosen = next((a for a in accounts if str(a.get("account_id") or "").strip() == target_id), None)
+        if target_id and chosen is None:
+            raise ValueError("OPPO 未返回此记录绑定的小号，请重新导入该小号")
+        if chosen is None:
+            if len(accounts) == 1:
+                chosen = accounts[0]
+            else:
+                if not interactive:
+                    return False
+                selected = self._select_accounts(accounts)
+                if not selected:
+                    return None
+                chosen = selected[0]
+        self._bind_account(chosen, game, _account_labels(accounts)[accounts.index(chosen)])
+        return dict(session, sdkuid=self.chosen_account_id)
+
+    def prepare_import_records(self, on_complete=None):
+        """Fetch and issue off the GUI thread; show the selection on the GUI thread."""
+        def select(result):
+            if result is None or result is False or isinstance(result, Exception):
+                return on_complete(result) if on_complete else result
+            _, accounts = result
+            try:
+                selected = self._select_accounts(accounts, multiple=True)
+            except Exception as error:
+                if on_complete:
+                    return on_complete(error)
+                raise
+            if not selected:
+                return on_complete(None) if on_complete else None
+            if on_complete:
+                run_worker(lambda: self._prepare_selected_import_records(accounts, selected), on_complete)
+                return None
+            return self._prepare_selected_import_records(accounts, selected)
+
+        def run_worker(operation, deliver):
+            def worker():
+                try:
+                    result = operation()
+                except Exception as error:
+                    result = error
+                app_state.run_on_main_thread(lambda: deliver(result))
+            threading.Thread(target=worker, name='oppo-subaccounts', daemon=True).start()
+
+        fetch = lambda: self._get_gamesdk_accounts(getShortGameId(self.game_id), interactive=False)
+        if on_complete:
+            run_worker(fetch, select)
+            return None
+        return select(fetch())
+
+    def _prepare_selected_import_records(self, accounts, selected):
+        game = getShortGameId(self.game_id)
+        # Snapshot only restorable state, never Qt objects or another row's cache.
+        seed = {key: copy.deepcopy(getattr(self, key)) for key in (
+            "login_info", "user_info", "ext_info", "device_info", "game_id",
+            "loginResp", "oppo_open_account", "start_url")}
+        records = []
+        labels = _account_labels(accounts)
+        for index, account in enumerate(selected):
+            if index == 0:
+                record = self
+            else:
+                data = copy.deepcopy(seed)
+                data["uuid"] = "idv-phone-oppo-" + uuid.uuid4().hex
+                record = type(self).from_dict(data)
+            record._bind_account(account, game, labels[accounts.index(account)])
+            packet = record.request_unisdk(game, interactive=False, force=True)
+            if packet is None or packet is False:
+                return packet
+            records.append(record)
+        return records
 
     def get_uniSdk_data(self, game_id: str = "", on_complete=None, *, interactive=True):
         """按“其他渠道范式”返回用于 confirm_login 的 unisdk 数据。
