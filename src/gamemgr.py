@@ -1075,16 +1075,28 @@ class Game:
     ) -> bool:
         """创建通过工具启动游戏的桌面快捷方式。
         
-        快捷方式目标为工具启动脚本，参数为 --uri "idvlogin://start?game_id=xxx"，
+        快捷方式使用无控制台解释器，参数为 --uri "idvlogin://start?game_id=xxx"，
         图标来自 icon_source_path（如游戏 exe）或工具的 icon.ico。
         """
         if sys.platform != "win32":
             return False
         
-        # 查找 点我启动工具.bat：从当前脚本目录开始，向上最多找 3 层
-        # 打包后布局: {app}/python-embed/python.exe, {app}/src/*, {app}/点我启动工具.bat
-        # 开发环境布局: {dev}/src/*, {dev}/tools/点我启动工具.bat
         script_dir = os.path.dirname(os.path.abspath(__file__))
+        install_root = os.path.dirname(script_dir)
+        if getattr(sys, "frozen", False):
+            executable = sys.executable
+            launch_args = []
+        else:
+            executable = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+            entry = os.path.join(script_dir, "main.py")
+            if not os.path.isfile(entry):
+                entry = os.path.join(script_dir, "main.pyc")
+            if not os.path.isfile(executable) or not os.path.isfile(entry):
+                self.logger.error("未找到无控制台启动所需的 pythonw.exe 或 main.py/main.pyc")
+                return False
+            launch_args = [entry]
+
+        # Find legacy shortcuts too so recreating one updates it in place.
         bat_path = ""
         search_dir = script_dir
         for _ in range(4):
@@ -1098,10 +1110,6 @@ class Game:
                 bat_path = candidate_tools
                 break
             search_dir = os.path.dirname(search_dir)
-        
-        if not bat_path:
-            self.logger.error("未找到 点我启动工具.bat")
-            return False
         
         # 桌面路径
         try:
@@ -1131,29 +1139,33 @@ class Game:
                 )
             else:
                 uri_arg = f'idvlogin://start?game_id={self.game_id}'
-            expected_args = f'--uri "{uri_arg}"'
-            existing_shortcut = self._find_existing_tool_launch_shortcut(desktop_path, bat_path, expected_args)
+            expected_args = subprocess.list2cmdline(launch_args + ["--uri", uri_arg])
+            existing_shortcut = self._find_existing_tool_launch_shortcut(desktop_path, executable, expected_args)
             if existing_shortcut:
                 self.logger.info("已存在工具启动快捷方式，跳过创建")
                 return True
 
-            shortcut_path = self._build_unique_shortcut_path(desktop_path, name)
+            legacy_shortcut = ""
+            if bat_path:
+                legacy_shortcut = self._find_existing_tool_launch_shortcut(
+                    desktop_path, bat_path, f'--uri "{uri_arg}"'
+                )
+            shortcut_path = legacy_shortcut or self._build_unique_shortcut_path(desktop_path, name)
             shortcut = shell.CreateShortCut(shortcut_path)
             
-            # 目标和参数 - 使用 bat 文件
-            shortcut.Targetpath = bat_path
+            shortcut.Targetpath = executable
             shortcut.Arguments = expected_args
-            shortcut.WorkingDirectory = os.path.dirname(bat_path)
+            shortcut.WorkingDirectory = install_root
             shortcut.Description = f"通过登录助手启动 {name}"
             
             # 图标：优先使用游戏 exe，否则使用 icon.ico
-            icon_ico = os.path.join(os.path.dirname(bat_path), "icon.ico")
+            icon_ico = os.path.join(install_root, "icon.ico")
             if icon_source_path and os.path.exists(icon_source_path):
                 icon_path = icon_source_path
             elif os.path.exists(icon_ico):
                 icon_path = icon_ico
             else:
-                icon_path = bat_path
+                icon_path = executable
             shortcut.IconLocation = f"{icon_path},0"
             
             shortcut.save()

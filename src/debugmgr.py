@@ -151,7 +151,8 @@ class DebugMgr:
                 try:
                     # 获取制造商和型号信息
                     result = subprocess.run(['wmic', 'computersystem', 'get', 'manufacturer,model', '/format:csv'], 
-                                          capture_output=True, text=True, timeout=10)
+                                          capture_output=True, text=True, timeout=10,
+                                          creationflags=subprocess.CREATE_NO_WINDOW)
                     if result.returncode == 0:
                         lines = result.stdout.strip().split('\n')
                         for line in lines[1:]:  # 跳过标题行
@@ -167,7 +168,8 @@ class DebugMgr:
                 try:
                     # 获取BIOS信息
                     result = subprocess.run(['wmic', 'bios', 'get', 'version', '/format:csv'], 
-                                          capture_output=True, text=True, timeout=10)
+                                          capture_output=True, text=True, timeout=10,
+                                          creationflags=subprocess.CREATE_NO_WINDOW)
                     if result.returncode == 0:
                         lines = result.stdout.strip().split('\n')
                         for line in lines[1:]:
@@ -360,7 +362,8 @@ class DebugMgr:
             try:
                 result = subprocess.run(
                     ['netsh', 'advfirewall', 'show', 'allprofiles', 'state'],
-                    capture_output=True, timeout=30
+                    capture_output=True, timeout=30,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
                 )
                 if result.returncode == 0:
                     stdout_text = DebugMgr._decode_output(result.stdout)
@@ -375,7 +378,8 @@ class DebugMgr:
             try:
                 result = subprocess.run(
                     ['netsh', 'advfirewall', 'firewall', 'show', 'rule', 'name=all', 'dir=in'],
-                    capture_output=True, timeout=60
+                    capture_output=True, timeout=60,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
                 )
                 if result.returncode == 0:
                     # 尝试多种编码方式解码输出
@@ -391,7 +395,8 @@ class DebugMgr:
             try:
                 result = subprocess.run(
                     ['netsh', 'advfirewall', 'firewall', 'show', 'rule', 'name=all', 'dir=out'],
-                    capture_output=True, timeout=60
+                    capture_output=True, timeout=60,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
                 )
                 if result.returncode == 0:
                     # 尝试多种编码方式解码输出

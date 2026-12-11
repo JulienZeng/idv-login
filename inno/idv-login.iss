@@ -69,10 +69,10 @@ Type: files; Name: "{autodesktop}\IDV Login(传统模式).lnk"
 
 [Icons]
 Name: "{autodesktop}\IDV Login(传统模式)"; Filename: "{app}\点我启动工具.bat"; Tasks: desktopicon; IconFilename: "{app}\icon.ico"; AfterInstall: MarkShortcutRunAsAdmin(ExpandConstant('{autodesktop}\IDV Login(传统模式).lnk'))
-Name: "{autodesktop}\IDV Login"; Filename: "{app}\点我启动工具.bat"; Parameters: "--open-ui"; Tasks: desktopiconmgr; IconFilename: "{app}\icon.ico"; AfterInstall: MarkShortcutRunAsAdmin(ExpandConstant('{autodesktop}\IDV Login.lnk'))
+Name: "{autodesktop}\IDV Login"; Filename: "{app}\python-embed\pythonw.exe"; Parameters: """{app}\src\main.pyc"" --open-ui"; WorkingDir: "{app}"; Tasks: desktopiconmgr; IconFilename: "{app}\icon.ico"; AfterInstall: MarkShortcutRunAsAdmin(ExpandConstant('{autodesktop}\IDV Login.lnk'))
 
 [Run]
-Filename: "{app}\点我启动工具.bat"; Parameters: "--open-ui"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent; Check: CanLaunchApplication
+Filename: "{app}\python-embed\pythonw.exe"; Parameters: """{app}\src\main.pyc"" --open-ui"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent; Check: CanLaunchApplication
 Filename: "https://kkeygenn.feishu.cn/wiki/J0V4wbm3Bi5LOVkEN7wcvwSEn0e"; Description: "查看教程"; Flags: postinstall shellexec runasoriginaluser
 
 [Code]

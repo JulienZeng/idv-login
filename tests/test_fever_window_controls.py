@@ -1,11 +1,13 @@
 """Exercise window controls through the existing trusted WebView2 bridge."""
 import json
+import os
 import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -73,6 +75,76 @@ class ControlActionTests(unittest.TestCase):
         with self.assertRaises(RequestRejected) as error:
             fever_uimgr.FeverWindow._native_action(Window(), 17, PATH, {}, 'GET')
         self.assertEqual(error.exception.status, 405)
+
+    def test_windowless_close_keeps_tray_service_or_quits_without_tray(self):
+        for stdin, tray, should_quit in ((None, None, True), (None, object(), False),
+                                         (object(), None, False)):
+            window = SimpleNamespace(_dialogs=[], host=None, _ready=False,
+                                     manager=SimpleNamespace(_tray=tray), hide=Mock())
+            event, app = Mock(), Mock()
+            with self.subTest(console=stdin is not None, tray=tray is not None), \
+                    patch.object(fever_uimgr, 'sys', SimpleNamespace(platform='win32', stdin=stdin)), \
+                    patch.object(fever_uimgr.QApplication, 'instance', return_value=app), \
+                    patch.dict(sys.modules, {'channel_relogin': SimpleNamespace(cancel_web_login=Mock())}):
+                fever_uimgr.FeverWindow.closeEvent(window, event)
+            if should_quit:
+                app.quit.assert_called_once()
+                event.accept.assert_called_once()
+                window.hide.assert_not_called()
+            else:
+                app.quit.assert_not_called()
+                window.hide.assert_called_once()
+                event.ignore.assert_called_once()
+
+    def test_tray_actions_reopen_ui_and_request_clean_qt_exit(self):
+        from PyQt6 import QtWidgets
+        import native_uimgr
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        manager = SimpleNamespace(_tray=None, _tray_menu=None, open_for_game=Mock(),
+                                  show_console_output=Mock(), show_hotfix_updates=Mock())
+        tray_type = Mock()
+        tray_type.isSystemTrayAvailable.return_value = True
+        with patch.object(native_uimgr, 'sys', SimpleNamespace(platform='win32', stdin=None)), \
+                patch.object(QtWidgets, 'QSystemTrayIcon', tray_type), \
+                patch.object(QtWidgets.QApplication, 'quit') as quit_app:
+            native_uimgr.UIManager._setup_tray(manager)
+            actions = manager._tray_menu.actions()
+            actions[0].trigger()
+            manager.open_for_game.assert_called_once_with()
+            actions[1].trigger()
+            manager.show_console_output.assert_called_once_with()
+            actions[2].trigger()
+            manager.show_hotfix_updates.assert_called_once_with()
+            actions[-1].trigger()
+            quit_app.assert_called_once_with()
+            activated = manager._tray.activated.connect.call_args.args[0]
+            activated(tray_type.ActivationReason.DoubleClick)
+            self.assertEqual(manager.open_for_game.call_count, 2)
+            manager._tray.show.assert_called_once()
+        manager._tray_menu.deleteLater()
+        app.processEvents()
+
+    def test_native_console_shows_bounded_output_without_a_web_page(self):
+        from PyQt6 import QtWidgets
+        from native_uimgr import _ConsoleWindow
+        import console_capture
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        buffer = console_capture._ConsoleBuffer(max_chars=32)
+        with patch.object(console_capture, '_buffer', buffer):
+            window = _ConsoleWindow()
+            buffer.append('\x1b[31m启动提示\x1b[0m\n')
+            window.show()
+            self.assertEqual(window.output.toPlainText(), '启动提示\n')
+            self.assertTrue(window._timer.isActive())
+            buffer.append('x' * 40)
+            window._refresh()
+            self.assertEqual(window.output.toPlainText(), 'x' * 32)
+            window.close()
+            self.assertFalse(window._timer.isActive())
+            window.deleteLater()
+            app.processEvents()
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js is unavailable')
     def test_javascript_rejects_untrusted_context_and_dispatches_buttons(self):

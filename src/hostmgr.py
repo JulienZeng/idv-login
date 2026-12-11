@@ -18,6 +18,7 @@
 
 from python_hosts import Hosts, HostsEntry
 from logutil import setup_logger, user_notice, safe_exception
+from console_capture import wait_for_exit
 
 import os
 import sys
@@ -50,7 +51,8 @@ def _fix_hosts_permission():
             # Windows: 使用 attrib 移除只读属性
             subprocess.run(
                 ["attrib", "-R", "-S", "-H", FN_HOSTS],
-                capture_output=True, timeout=10
+                capture_output=True, timeout=10,
+                creationflags=subprocess.CREATE_NO_WINDOW,
             )
         else:
             # Unix: 尝试添加写权限
@@ -79,7 +81,8 @@ def _fix_hosts_permission():
             # /reset 清除所有显式 ACE 并恢复为继承权限
             subprocess.run(
                 ["icacls", FN_HOSTS, "/reset"],
-                capture_output=True, timeout=10
+                capture_output=True, timeout=10,
+                creationflags=subprocess.CREATE_NO_WINDOW,
             )
             # /inheritance:r 移除所有继承的 ACE
             # S-1-5-32-544 = BUILTIN\Administrators (完全控制)
@@ -90,7 +93,8 @@ def _fix_hosts_permission():
                  "/grant:r", "*S-1-5-32-544:(F)",
                  "/grant:r", "*S-1-5-18:(F)",
                  "/grant:r", "*S-1-5-32-545:(R)"],
-                capture_output=True, timeout=10
+                capture_output=True, timeout=10,
+                creationflags=subprocess.CREATE_NO_WINDOW,
             )
             logger.info("已设置 Windows hosts 文件权限 (Administrators/SYSTEM 完全控制, Users 只读)")
         else:
@@ -144,7 +148,7 @@ class hostmgr:
             except:
                 self.logger.error("Hosts文件修复失败")
                 user_notice(f"Hosts文件修复失败，请手动检查{FN_HOSTS}", level='ERROR')
-                input("按任意键退出。")
+                wait_for_exit("Hosts文件修复失败，请手动检查文件权限。")
                 sys.exit(1)
 
     def add(self, dnsname, ip) :

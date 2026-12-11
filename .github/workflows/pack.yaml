@@ -5,6 +5,8 @@ permissions:
 
 on:
     workflow_dispatch:
+    push:
+      branches: [codex/windows-no-console]
 
 jobs:
   build-windows:
@@ -17,6 +19,22 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Resolve package version
+        run: |
+          # Branch names are not release versions and can contain path separators.
+          # Keep the base version so the UI and hotfix compatibility checks work.
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $env:GITHUB_REF_NAME
+          } else {
+            (Get-Content assets/cloudRes.json -Raw | ConvertFrom-Json).version
+          }
+          if ($version -notmatch '^v[0-9]+(\.[0-9]+){2,3}-(stable|beta)$') {
+            throw "Invalid application version: $version"
+          }
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PACKAGE_NAME=idv-login-$version-Build$env:GITHUB_RUN_ID-Py${{ matrix.python-version }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        shell: pwsh
 
       - name: Cache Python Embedded (with dependencies)
         id: cache-python
@@ -62,7 +80,7 @@ jobs:
       - name: Insert build info
         run: |
           $buildInfo = 'BUILD_INFO="Build in ${{github.run_id}}(${{github.sha}})"'
-          $versionInfo = 'VERSION="${{github.ref_name}}"'
+          $versionInfo = 'VERSION="' + $env:APP_VERSION + '"'
           $buildInfo | Out-File -FilePath src/buildinfo.py -Encoding utf8
           $versionInfo | Out-File -FilePath src/buildinfo.py -Encoding utf8 -Append
         shell: pwsh
@@ -109,6 +127,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Qt packaging smoke check failed ($LASTEXITCODE)" }
         shell: pwsh
 
+      - name: Check windowless Windows logging
+        run: |
+          $env:IDV_TEST_SOURCE_ROOT = (Resolve-Path dist/src).Path
+          .\dist\python-embed\python.exe -B tests/test_console_capture.py
+          if ($LASTEXITCODE -ne 0) { throw "Windowless startup check failed ($LASTEXITCODE)" }
+        shell: pwsh
+
       - name: Archive Qt size report
         if: always()
         uses: actions/upload-artifact@v4
@@ -128,24 +153,26 @@ jobs:
 
       - name: Build installer
         run: |
-          $outputBase = "idv-login-${{github.ref_name}}-Py${{ matrix.python-version }}"
           New-Item -ItemType Directory -Force -Path dist-installer | Out-Null
           $outputDir = (Resolve-Path dist-installer).Path
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
-            /DAppVersion="${{github.ref_name}}" `
-            /DOutputBaseFilename=$outputBase `
+            /DAppVersion=$env:APP_VERSION `
+            /DOutputBaseFilename=$env:PACKAGE_NAME `
             /DOutputDir=$outputDir `
             inno/idv-login.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed ($LASTEXITCODE)" }
         shell: pwsh
 
       - name: Archive production artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-installer
+          if-no-files-found: error
           path: |
-            .\dist-installer\idv-login-${{github.ref_name}}-Py${{ matrix.python-version }}.exe
+            .\dist-installer\${{ env.PACKAGE_NAME }}.exe
 
   build-macos:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     env:
       PYTHON_VERSION: "3.12"

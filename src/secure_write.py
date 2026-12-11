@@ -130,10 +130,12 @@ def _win_restrict_acl(filepath: str):
     subprocess.run(
         ["icacls", filepath, "/reset"],
         capture_output=True, timeout=10,
+        creationflags=subprocess.CREATE_NO_WINDOW,
     )
     subprocess.run(
         ["icacls", filepath, "/inheritance:r",
          "/grant:r", "*S-1-5-32-544:(F)",
          "/grant:r", "*S-1-5-18:(F)"],
         capture_output=True, timeout=10,
+        creationflags=subprocess.CREATE_NO_WINDOW,
     )

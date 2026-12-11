@@ -72,6 +72,46 @@ class InstalledHashTests(unittest.TestCase):
         self.download.assert_not_called()
         self.restart.assert_not_called()
 
+    def test_deferred_prompt_leaves_new_updates_pending(self):
+        before = copy.deepcopy(self.data)
+        hotfixmgr.handle_if_needed(types.SimpleNamespace(
+            get_hotfixes=lambda: [self.item], signatures_required=True), defer_prompt=True)
+        self.download.assert_not_called()
+        self.restart.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), b'original installation')
+        self.assertEqual(self.data, before)
+        self.assertFalse(hotfixmgr.prompt_active)
+        hotfixmgr.time.sleep.assert_not_called()
+
+    def test_deferred_prompt_applies_only_previously_selected_verified_batch(self):
+        hid = hotfixmgr._make_id(self.item)
+        self.data['hotfix_records'] = {hid: dict(self.item, status='pending_restart')}
+        other = dict(self.item, target_module='other_module')
+        with patch.object(hotfixmgr, '_read_verified_staged_source', return_value=self.source):
+            hotfixmgr.handle_if_needed(types.SimpleNamespace(
+                get_hotfixes=lambda: [self.item, other], signatures_required=True), defer_prompt=True)
+        self.download.assert_not_called()
+        self.restart.assert_called_once()
+        self.assertNotEqual(self.target.read_bytes(), b'original installation')
+        self.assertEqual(self.data['hotfix_records'][hid]['status'], 'pending_validate')
+        self.assertNotIn(hotfixmgr._make_id(other), self.data['hotfix_records'])
+
+    def test_deferred_prompt_never_applies_tampered_staged_source(self):
+        hid = hotfixmgr._make_id(self.item)
+        self.data['hotfix_records'] = {hid: dict(self.item, status='pending_restart')}
+        with patch.object(hotfixmgr, '_read_verified_staged_source', return_value=None):
+            hotfixmgr.handle_if_needed(types.SimpleNamespace(
+                get_hotfixes=lambda: [self.item], signatures_required=True), defer_prompt=True)
+        self.download.assert_not_called()
+        self.restart.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), b'original installation')
+
+    def test_finish_hotfix_does_not_show_another_countdown(self):
+        hotfixmgr.handle_if_needed(types.SimpleNamespace(
+            get_hotfixes=lambda: [self.item], signatures_required=True), finish_hotfix=True)
+        self.download.assert_not_called()
+        hotfixmgr.time.sleep.assert_not_called()
+
     def test_reinstall_reapplies_once_then_matches(self):
         self.install()
         self.target.write_bytes(b'reinstalled old module')

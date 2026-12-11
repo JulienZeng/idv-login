@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+import io
 import re
 import sys
 import threading
@@ -77,6 +78,22 @@ class _TeeStream:
             return self._original.flush()
         return None
 
+    def isatty(self):
+        return self._original is not None and self._original.isatty()
+
+    @property
+    def encoding(self):
+        return getattr(self._original, "encoding", "utf-8")
+
+    @property
+    def errors(self):
+        return getattr(self._original, "errors", "replace")
+
+    def fileno(self):
+        if self._original is None:
+            raise io.UnsupportedOperation("No console file descriptor")
+        return self._original.fileno()
+
     def __getattr__(self, name):
         if self._original is None:
             raise AttributeError(name)
@@ -105,3 +122,16 @@ def read_console_output(cursor: int = 0) -> dict:
     except (TypeError, ValueError):
         normalized_cursor = 0
     return _buffer.read(normalized_cursor)
+
+
+def wait_for_exit(message: str) -> None:
+    """Keep startup failures visible when pythonw has no console to read from."""
+    if sys.platform == "win32" and sys.stdin is None:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, message, "IDV Login", 0x10)
+        return
+    if sys.stdin is not None:
+        try:
+            input(message + "\n按回车键退出。")
+        except EOFError:
+            pass

@@ -67,7 +67,12 @@ def register_uri_scheme(executable_path: str | None = None) -> bool:
             executable_path = os.path.abspath(sys.argv[0])
             # For .py/.pyc/.pyw scripts, prepend the interpreter
             if executable_path.endswith((".py", ".pyc", ".pyw")):
-                executable_path = f'{sys.executable}" "{executable_path}'
+                # URI callbacks are GUI launches, even if registration happens
+                # from the optional traditional console entry point.
+                interpreter = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+                if not os.path.isfile(interpreter):
+                    interpreter = sys.executable
+                executable_path = f'{interpreter}" "{executable_path}'
 
     try:
         import winreg

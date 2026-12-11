@@ -959,7 +959,7 @@ def apply_pending_hotfixes(cloudres, ids):
     return {"success": True}
 
 
-def handle_if_needed(cloudres, *, finish_hotfix=False):
+def handle_if_needed(cloudres, *, finish_hotfix=False, defer_prompt=False):
     """根据 CloudRes 下发配置，提示并应用热更新（必要时重启）。
 
     Parameters
@@ -1000,7 +1000,9 @@ def handle_if_needed(cloudres, *, finish_hotfix=False):
 
     if staged and _apply_startup_hotfixes(staged, required):
         return
-    if finish_hotfix or not candidates:
+    # Already-selected, verified batches still finish before normal startup.
+    # New candidates remain pending until the user installs them from the UI.
+    if finish_hotfix or defer_prompt or not candidates:
         return
 
     # prompt user, allow quitting within 5 seconds to skip permanently

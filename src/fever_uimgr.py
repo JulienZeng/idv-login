@@ -470,6 +470,12 @@ class FeverWindow(_WindowsFramelessWindow):
         cancel_web_login(getattr(self, '_relogin_task', ''))
         for dialog in tuple(self._dialogs):
             dialog.reject()
+        # Without either a console or a tray, hiding the last window would
+        # leave the user with no way to stop the proxy and run exit cleanup.
+        if sys.platform == "win32" and sys.stdin is None and self.manager._tray is None:
+            event.accept()
+            QApplication.instance().quit()
+            return
         if self.host and self._ready:
             self._call_host('visible', False)
         self.hide()

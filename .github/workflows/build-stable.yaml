@@ -145,6 +145,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Qt packaging smoke check failed ($LASTEXITCODE)" }
         shell: pwsh
 
+      - name: Check windowless Windows logging
+        run: |
+          $env:IDV_TEST_SOURCE_ROOT = (Resolve-Path dist/src).Path
+          .\dist\python-embed\python.exe -B tests/test_console_capture.py
+          if ($LASTEXITCODE -ne 0) { throw "Windowless startup check failed ($LASTEXITCODE)" }
+        shell: pwsh
+
       - name: Record verification from the final staged application
         run: |
           $commitSha = git rev-parse HEAD

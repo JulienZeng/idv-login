@@ -147,7 +147,10 @@ class certmgr:
         env = os.environ.copy()
         env.pop('SSL_CERT_FILE', None)
         env.pop('SSL_CERT_DIR', None)
-        result = subprocess.run(command, capture_output=True, timeout=15, env=env)
+        result = subprocess.run(
+            command, capture_output=True, timeout=15, env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
         if result.returncode == 0:
             return True
         # certutil -store reports either code when the certificate is absent.
@@ -172,7 +175,8 @@ class certmgr:
         try:
             if sys.platform == "win32":
                 subprocess.check_call(
-                    ['certutil', '-addstore', 'Root', cert_path]
+                    ['certutil', '-addstore', 'Root', cert_path],
+                    creationflags=subprocess.CREATE_NO_WINDOW,
                 )
             elif sys.platform == "darwin":
                 # macOS

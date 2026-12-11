@@ -21,6 +21,11 @@ import os
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(script_dir)
+from console_capture import install_console_capture, wait_for_exit
+
+# pythonw has no stdout/stderr; install the diagnostics streams before imports
+# and before the download/URI entry paths, which may bypass main().
+install_console_capture()
 from crash_recording import enable_crash_recording
 
 NATIVE_CRASH_LOG_PATH = enable_crash_recording()
@@ -1046,10 +1051,7 @@ def generate_certificates_if_needed():
 
     if not m_certmgr.ensure_root_installed(genv.get("FP_CACERT")):
         logger.error("导入或检查CA证书失败!")
-        if sys.platform == 'win32':
-            os.system("pause")
-        else:
-            input("导入或检查CA证书失败，请按回车键退出。")
+        wait_for_exit("导入或检查CA证书失败，请检查权限和日志后重试。")
         sys.exit(-1)
     if need_regen:
         logger.info("证书初始化成功!")
@@ -1229,7 +1231,8 @@ def setup_network_proxy(proxy_port):
     start_uri_listener(_on_uri_signal)
 
     # If we were launched via --uri / --open-ui, open the UI
-    if genv.get("URI_STARTUP_OPEN_UI"):
+    if (genv.get("URI_STARTUP_OPEN_UI") or
+            (sys.platform == "win32" and sys.stdin is None and ui_mgr._tray is None)):
         startup_game_id = genv.get("URI_STARTUP_GAME_ID", "")
         ui_mgr.open_for_game(startup_game_id, uri_initial_view)
         genv.set("URI_STARTUP_OPEN_UI", "")
@@ -1396,6 +1399,8 @@ def _ask_user_confirmation(title: str, message: str) -> bool:
     # 3. 回退到控制台输入（回车为肯定）
     print(f"\n{title}")
     print(message)
+    if sys.stdin is None:
+        return False
     user_input = input("按回车键确认，输入其他内容取消: ")
     return user_input == ""
 
@@ -1539,13 +1544,13 @@ def handle_error_and_exit(e):
     try:
         log_file_path = os.path.join(genv.get("FP_WORKDIR"), "log.txt")
         if sys.platform == 'win32' and os.path.exists(log_file_path):
-            # Ensure the path is quoted for explorer if it contains spaces
-            os.system(f'explorer /select,"{log_file_path}"')
-        input_message = "发生错误。如果可能，已尝试打开日志文件所在目录。按回车键退出。"
+            subprocess.Popen(["explorer.exe", "/select,", log_file_path],
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+        input_message = "发生错误。如果可能，已尝试打开日志文件所在目录。请反馈日志。"
     except Exception: # Fallback if genv or FP_WORKDIR is not set
-        input_message = "发生严重错误，无法获取日志路径。按回车键退出。"
+        input_message = "发生严重错误，无法获取日志路径。"
 
-    input(input_message)
+    wait_for_exit(input_message)
 
 def setup_signal_handlers():
     import signal
@@ -1570,8 +1575,6 @@ def main(cli_args=None):
     global logger
     if cli_args is None:
         cli_args = CLI_ARGS
-    from console_capture import install_console_capture
-    install_console_capture()
     prepare_platform_workdir()
     
     # 设置工作目录
@@ -1632,7 +1635,10 @@ def main(cli_args=None):
 
         # hotfix: apply if needed (may restart process)
         if can_run_hotfix:
-            hotfixmgr.handle_if_needed(m_cloudres, finish_hotfix=cli_args.finish_hotfix)
+            hotfixmgr.handle_if_needed(
+                m_cloudres, finish_hotfix=cli_args.finish_hotfix,
+                defer_prompt=sys.platform == "win32" and sys.stdin is None,
+            )
         # The argument follows the startup relaunch, then clears on normal entry.
         if cli_args.finish_hotfix:
             sys.argv[:] = [arg for arg in sys.argv if arg != "--finish-hotfix"]

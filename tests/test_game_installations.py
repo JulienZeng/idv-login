@@ -139,8 +139,9 @@ class GameInstallationModelTests(unittest.TestCase):
             with self.subTest(installation=iid), \
                     mock.patch.dict(_genv_store, {"launcher_data_cache": cache}, clear=True), \
                     mock.patch.dict(sys.modules, {"win32com": com, "win32com.client": client}), \
-                    mock.patch("gamemgr.sys", types.SimpleNamespace(platform="win32")), \
+                    mock.patch("gamemgr.sys", types.SimpleNamespace(platform="win32", executable="C:/IDV Login/python-embed/python.exe")), \
                     mock.patch("gamemgr.os.path.exists", return_value=True), \
+                    mock.patch("gamemgr.os.path.isfile", return_value=True), \
                     mock.patch("ctypes.create_unicode_buffer", return_value=types.SimpleNamespace(value="C:/Desktop")), \
                     mock.patch("ctypes.windll", create=True), \
                     mock.patch.object(Game, "_distribution_source", return_value="cn"), \
@@ -150,10 +151,42 @@ class GameInstallationModelTests(unittest.TestCase):
                 self.assertTrue(game.create_tool_launch_shortcut(icon, iid))
                 self.assertEqual(name.call_args.args[1], expected + "(IDV-LOGIN)")
                 self.assertEqual(link.Description, "通过登录助手启动 " + expected + "(IDV-LOGIN)")
-                self.assertEqual(link.Arguments, f'--uri "idvlogin://start?game_id=h55&installation_id={iid}"')
-                self.assertEqual(link.Targetpath, existing.call_args.args[1])
+                import subprocess
+                expected_uri = f'idvlogin://start?game_id=h55&installation_id={iid}'
+                self.assertEqual(link.Arguments, subprocess.list2cmdline([
+                    str(REPO_ROOT / "src/main.py"), "--uri", expected_uri,
+                ]))
+                self.assertEqual(link.Targetpath, os.path.join("C:/IDV Login/python-embed", "pythonw.exe"))
+                self.assertEqual(link.WorkingDirectory, str(REPO_ROOT))
                 self.assertEqual(link.IconLocation, icon + ",0")
                 link.save.assert_called_once()
+
+    def test_recreating_legacy_shortcut_updates_it_in_place(self):
+        game = self._shortcut_game()
+        link = mock.Mock()
+        shell = mock.Mock()
+        shell.CreateShortCut.return_value = link
+        client = types.ModuleType("win32com.client")
+        client.Dispatch = mock.Mock(return_value=shell)
+        com = types.ModuleType("win32com")
+        com.client = client
+        entry = str(REPO_ROOT / "src/main.pyc")
+        interpreter = os.path.join("C:/IDV Login/python-embed", "pythonw.exe")
+        with mock.patch.dict(sys.modules, {"win32com": com, "win32com.client": client}), \
+                mock.patch("gamemgr.sys", types.SimpleNamespace(platform="win32", executable="C:/IDV Login/python-embed/python.exe")), \
+                mock.patch("gamemgr.os.path.exists", return_value=True), \
+                mock.patch("gamemgr.os.path.isfile", side_effect=lambda path: path in (entry, interpreter)), \
+                mock.patch("ctypes.create_unicode_buffer", return_value=types.SimpleNamespace(value="C:/Desktop")), \
+                mock.patch("ctypes.windll", create=True), \
+                mock.patch.object(game, "get_installation_display_name", return_value="第五人格"), \
+                mock.patch.object(game, "_find_existing_tool_launch_shortcut", side_effect=["", "C:/Desktop/old.lnk"]), \
+                mock.patch.object(game, "_build_unique_shortcut_path") as new_path:
+            self.assertTrue(game.create_tool_launch_shortcut(installation_id="normal"))
+            shell.CreateShortCut.assert_called_once_with("C:/Desktop/old.lnk")
+            self.assertEqual(link.Targetpath, interpreter)
+            self.assertIn("main.pyc", link.Arguments)
+            new_path.assert_not_called()
+            link.save.assert_called_once()
 
     def test_cold_and_warm_launch_logs_use_the_selected_installation(self):
         tree = ast.parse((REPO_ROOT / "src/main.py").read_text(encoding="utf-8"))
