@@ -3,9 +3,12 @@
 Does not start the login tool, alter proxy/certificates, or access user accounts.
 """
 import logging
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -46,6 +49,30 @@ window.ping();
         if path == '/_idv-login/test-ping':
             return json_response(503 if FixtureAPI.unavailable else 200, {'ok': True})
         return json_response(404, {'error': 'Unknown test route'})
+
+
+@contextmanager
+def login_fixture_page():
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'<!doctype html><html><body>OPPO bridge fixture</body></html>'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f'http://127.0.0.1:{server.server_port}/'
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
 
 
 def main():
@@ -145,29 +172,32 @@ def main():
             app_state.app = app
             app_state._ensure_invoker()
             app.setProperty('_main_loop_running', True)
-            for _ in range(3):
-                completed = []
-                login = OppoLogin(start_url='about:blank')
-                login.webLogin(on_complete=completed.append)
-                browser = login._active_browser
-                wait_until(lambda: browser.session and browser.session._started
-                           and browser.session.pages.get('main') and browser.session.pages['main'].ready,
-                           'OPPO document and injected bridge ready')
-                dispatched = []
-                browser.session._host.evaluate(1, """(() => {
-                  if (!window.HeytapNativeApi) return false;
-                  window.HeytapNativeApi.invoke('vip.onFinish', JSON.stringify({loginResp:{fixture:true}}), 'fixture');
-                  return true;
-                })()""", lambda value, error: dispatched.append((value, error)))
-                wait_until(lambda: bool(dispatched), 'OPPO bridge dispatch')
-                assert dispatched == [(True, None)], dispatched
-                wait_until(lambda: bool(completed), 'OPPO completion and profile release', timeout=40)
-                assert completed == [{'fixture': True}], completed
-                assert browser.session._host_closed
-                manager.open_for_game()
-                wait_until(window.isVisible, 'launcher after OPPO completion')
-                assert window.host is host and window._failure is None
-                ping()
+            with login_fixture_page() as login_url:
+                for _ in range(3):
+                    completed = []
+                    login = OppoLogin(start_url=login_url)
+                    login.webLogin(on_complete=completed.append)
+                    browser = login._active_browser
+                    def login_ready():
+                        assert not browser._startup_error, browser._startup_error
+                        return (browser.session and browser.session._started
+                                and browser.session.pages.get('main') and browser.session.pages['main'].ready)
+                    wait_until(login_ready, 'OPPO document and injected bridge ready')
+                    dispatched = []
+                    browser.session._host.evaluate(1, """(() => {
+                      if (!window.HeytapNativeApi) return false;
+                      window.HeytapNativeApi.invoke('vip.onFinish', JSON.stringify({loginResp:{fixture:true}}), 'fixture');
+                      return true;
+                    })()""", lambda value, error: dispatched.append((value, error)))
+                    wait_until(lambda: bool(dispatched), 'OPPO bridge dispatch')
+                    assert dispatched == [(True, None)], dispatched
+                    wait_until(lambda: bool(completed), 'OPPO completion and profile release', timeout=40)
+                    assert completed == [{'fixture': True}], completed
+                    assert browser.session._host_closed
+                    manager.open_for_game()
+                    wait_until(window.isVisible, 'launcher after OPPO completion')
+                    assert window.host is host and window._failure is None
+                    ping()
             print('PASS: 3 real OPPO bridge completion/shutdown cycles keep the launcher connected', flush=True)
 
             # Kill only this temporary test page's renderer, then use the native
