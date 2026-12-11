@@ -150,10 +150,17 @@ def main():
                 login = OppoLogin(start_url='about:blank')
                 login.webLogin(on_complete=completed.append)
                 browser = login._active_browser
-                wait_until(lambda: browser.session and browser.session._started, 'OPPO fixture ready')
-                browser.session._host.evaluate(1, """console.log('__OPPO_NATIVE_INVOKE__::' + JSON.stringify({
-                  method:'vip.onFinish', param:JSON.stringify({loginResp:{fixture:true}})
-                })); true""")
+                wait_until(lambda: browser.session and browser.session._started
+                           and browser.session.pages.get('main') and browser.session.pages['main'].ready,
+                           'OPPO document and injected bridge ready')
+                dispatched = []
+                browser.session._host.evaluate(1, """(() => {
+                  if (!window.HeytapNativeApi) return false;
+                  window.HeytapNativeApi.invoke('vip.onFinish', JSON.stringify({loginResp:{fixture:true}}), 'fixture');
+                  return true;
+                })()""", lambda value, error: dispatched.append((value, error)))
+                wait_until(lambda: bool(dispatched), 'OPPO bridge dispatch')
+                assert dispatched == [(True, None)], dispatched
                 wait_until(lambda: bool(completed), 'OPPO completion and profile release', timeout=40)
                 assert completed == [{'fixture': True}], completed
                 assert browser.session._host_closed
