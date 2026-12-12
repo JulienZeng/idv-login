@@ -798,7 +798,7 @@ class ChannelManager:
                 return False
             if channle_name == "myapp_qq":
                 tmpData["login_channel"] = "myapp"
-            elif channle_name == "oppo":
+            elif channle_name in ("oppo", "nearme_vivo"):
                 from uuid import uuid4
                 tmpData["code"] = uuid4().hex
             tmp_channel = adapter(tmpData, game_id=game_id)
@@ -842,16 +842,17 @@ class ChannelManager:
                     from account_list_policy import AccountListPolicy
                     policy = AccountListPolicy(self)
                     for record in imported_records:
-                        # Re-importing the same OPPO child refreshes that row;
-                        # sibling children have different SDK identities.
-                        if record.channel_name == 'oppo':
+                        if record.channel_name in ("oppo", "nearme_vivo"):
+                            # A restored row can have a fixed child even without a cached packet.
+                            field = "chosenAccount" if record.channel_name == "nearme_vivo" else "chosen_account_id"
+                            child = getattr(record, field, "")
                             identity = record.sdk_identity(game_id)
                             duplicates = [old for old in self.channels
-                                          if old.record_source == 'manual' and old.channel_name == 'oppo'
+                                          if old.record_source == "manual" and old.channel_name == record.channel_name
                                           and cmp_game_id(old.game_id, game_id)
-                                          and (getattr(old, 'chosen_account_id', '') == record.chosen_account_id
-                                               or (not old.crossGames and identity is not None
-                                                   and policy.identity(old, game_id) == identity))]
+                                          and ((child and getattr(old, field, "") == child)
+                                               or (not getattr(old, field, "") and not old.crossGames
+                                                   and identity is not None and policy.identity(old, game_id) == identity))]
                             if duplicates:
                                 latest = max(duplicates, key=lambda item: item.last_login_time)
                                 record.uuid, record.name = latest.uuid, latest.name
@@ -879,7 +880,7 @@ class ChannelManager:
                 on_complete(result)
             return result
 
-        def _oppo_import_ready(records):
+        def _import_ready(records):
             nonlocal imported_records
             if isinstance(records, list) and records:
                 imported_records = records
@@ -894,9 +895,9 @@ class ChannelManager:
                     result = False
                 elif channle_name == 'oppo':
                     if on_complete:
-                        tmp_channel.prepare_import_records(on_complete=_oppo_import_ready)
+                        tmp_channel.prepare_import_records(on_complete=_import_ready)
                         return None
-                    return _oppo_import_ready(tmp_channel.prepare_import_records())
+                    return _import_ready(tmp_channel.prepare_import_records())
                 elif self.db_sync:
                     if on_complete:
                         self.db_sync.created(tmp_channel, on_complete=_finish_import)
@@ -905,6 +906,17 @@ class ChannelManager:
             except Exception as error:
                 result = error
             return _finish_import(result)
+
+        # vivo returns all selected rows directly from one browser login.
+        import_login = getattr(tmp_channel, "request_import_login", None)
+        if import_login is not None:
+            try:
+                if on_complete is not None:
+                    self._pending_login_channel = tmp_channel
+                    return import_login(on_complete=_import_ready)
+                return _import_ready(import_login())
+            except Exception as error:
+                return _finish_import(error)
 
         if on_complete is not None:
             self._pending_login_channel = tmp_channel

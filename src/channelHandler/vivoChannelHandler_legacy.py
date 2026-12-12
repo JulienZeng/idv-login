@@ -15,92 +15,18 @@
  You should have received a copy of the GNU General Public License
  along with this program. If not, see <https://www.gnu.org/licenses/>.
 """
-import json
 import time
-import base64
 import channelmgr
 
 from cloudRes import CloudRes
 from envmgr import genv
-import app_state
 from logutil import setup_logger, user_notice
 from channelHandler.channelUtils import getShortGameId
 from channelHandler.vivoLogin.vivoChannel import VivoLogin
 
-from PyQt6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QDialogButtonBox,
-    QLabel,
-    QListWidget,
-    QWidget,
-    QCheckBox,
-)
+from channelHandler.subaccounts import select_accounts
+from channelHandler.vivoLogin.subaccounts import VivoAccountMixin
 
-
-def _show_account_selector(accounts: list, owner=None) -> str:
-    """弹出账号选择对话框（阻塞式，使用 exec() 嵌套事件循环）。
-
-    Args:
-        accounts: vivoSubAccount 列表
-
-    Returns:
-        选中的 subOpenId，或取消时返回 None
-    """
-    app_inst = QApplication.instance()
-    if app_inst is None:
-        return accounts[0].subOpenId if accounts else ""
-
-    parent = QWidget()
-    dialog = QDialog(parent)
-    dialog.setWindowTitle("选择小号")
-    from native_ui.dialogs import configure_account_list, dialog_layout, primary_button
-    layout = dialog_layout(dialog)
-    layout.addWidget(QLabel("检测到多个小号，请选择要登录的账号："))
-
-    lst = QListWidget(dialog)
-    configure_account_list(lst, len(accounts))
-    for acc in accounts:
-        lst.addItem(f"{acc.nickName}")
-    lst.setCurrentRow(0)
-    layout.addWidget(lst)
-
-    remember_cb = QCheckBox("记住选择（下次自动使用此小号）", dialog)
-    remember_cb.setChecked(True)
-    layout.addWidget(remember_cb)
-
-    buttons = QDialogButtonBox(
-        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-    )
-    buttons.layout().setSpacing(8)
-    primary_button(buttons.button(QDialogButtonBox.StandardButton.Ok))
-    buttons.button(QDialogButtonBox.StandardButton.Ok).setText("确认")
-    buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
-
-    # exec() 会启动嵌套事件循环，不会阻塞 UI
-    if owner is not None:
-        owner._active_dialog = dialog
-    try:
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            parent.deleteLater()
-            return None
-    finally:
-        if owner is not None:
-            owner._active_dialog = None
-
-    row = lst.currentRow()
-    if row < 0 or row >= len(accounts):
-        parent.deleteLater()
-        return accounts[0].subOpenId if accounts else ""
-
-    selected_id = accounts[row].subOpenId
-    should_remember = remember_cb.isChecked()
-    parent.deleteLater()
-
-    return selected_id, should_remember
 
 class vivoSubAccount:
     def __init__(self, data: dict) -> None:
@@ -121,7 +47,7 @@ class vivoLoginResp:
         self.subAccounts = [vivoSubAccount(x) for x in data.get("subAccounts", [])]
         self.nickName = data.get("nickName", "")
 
-class vivoChannel(channelmgr.channel):
+class vivoChannel(VivoAccountMixin, channelmgr.channel):
 
     def __init__(
         self,
@@ -145,6 +71,7 @@ class vivoChannel(channelmgr.channel):
             create_time,
             last_login_time,
             name,
+            uuid=uuid,
         )
         self.logger = setup_logger()
         self.crossGames = False
@@ -222,22 +149,25 @@ class vivoChannel(channelmgr.channel):
         candidate = vivoLoginResp(resp)
         if not candidate.subAccounts or any(not account.subOpenId for account in candidate.subAccounts):
             return False
-        chosen_id = user_id or self.chosenAccount
+        if self.chosenAccount and user_id and self.chosenAccount != user_id:
+            return False
+        chosen_id = self.chosenAccount or user_id
         selected = next((account for account in candidate.subAccounts if account.subOpenId == chosen_id), None)
-        if user_id and selected is None:
+        if chosen_id and selected is None:
+            if interactive:
+                import app_state
+                app_state.toast("vivo 未返回此记录绑定的小号，请确认登录的渠道账号或重新导入。", duration=6000)
             return False
         if selected is None and len(candidate.subAccounts) == 1:
             selected = candidate.subAccounts[0]
         if selected is None:
             if not interactive:
                 return False
-            choice = _show_account_selector(candidate.subAccounts, owner=self)
-            if choice is None:
+            choice = select_accounts(self, "vivo", candidate.subAccounts,
+                                     [str(account.nickName) for account in candidate.subAccounts])
+            if not choice:
                 return None
-            chosen_id = choice[0] if isinstance(choice, tuple) else choice
-            selected = next((account for account in candidate.subAccounts if account.subOpenId == chosen_id), None)
-            if selected is None:
-                return False
+            selected = choice[0]
         token = self.vivoLogin.loginSubAccount(selected.subOpenId)
         if not token:
             return False
@@ -276,74 +206,15 @@ class vivoChannel(channelmgr.channel):
             cookies=data.get("cookies", {}),
         )
 
-    def _build_extra_unisdk_data(self) -> str:
-        fd = app_state.fake_device
-        res = {
-            "SAUTH_STR": "",
-            "SAUTH_JSON": "",
-        }
-        extra_data = {
-            "realname": json.dumps({"realname_type": 0, "age": 22}),
-        }
-        res.update(extra_data)
-        json_data = {
-            "extra_data": extra_data.get("extra_data"),
-            "get_access_token": "1",
-            "sdk_udid": fd["udid"],
-            "realname": extra_data.get("realname"),
-        }
-        json_data.update(self.uniBody)
-
-        str_data = json_data.copy()
-        str_data.update({"username": self.uniSDKJSON["username"]})
-        str_data = "&".join([f"{k}={v}" for k, v in str_data.items()])
-
-        res["SAUTH_STR"] = base64.b64encode(str_data.encode()).decode()
-        res["SAUTH_JSON"] = base64.b64encode(json.dumps(json_data).encode()).decode()
-        return json.dumps(res)
-
     def get_uniSdk_data(self, game_id: str = "", on_complete=None, *, interactive=True):
         genv.set("GLOB_LOGIN_UUID", self.uuid)
+        if (game_id and not getattr(self, "crossGames", False)
+                and getShortGameId(game_id) != getShortGameId(self.game_id)):
+            return on_complete(False) if on_complete else False
         should_refresh_open_token = self.is_token_valid()
         if game_id == "":
             game_id = self.game_id
         self.logger.info(f"Get unisdk data for {self.name}")
-        import channelHandler.channelUtils as channelUtils
-
-        def _build_unisdk_data():
-            """构建 UniSDK 数据"""
-            self.uniBody = channelUtils.buildSAUTH(
-                self.channel_name,
-                self.channel_name,
-                self.activeAccount.subOpenId,
-                self.activeAccount.openToken,
-                getShortGameId(game_id),
-                "4.7.2.0",
-                {
-                    "realname": json.dumps({"realname_type": 0, "age": 22}),
-                },
-            )
-            fd = app_state.fake_device
-            self.uniData = channelUtils.postSignedData(self.uniBody,getShortGameId(game_id),True)
-            self.uniSDKJSON = json.loads(
-                base64.b64decode(self.uniData["unisdk_login_json"]).decode()
-            )
-            res = {
-                "user_id": self.activeAccount.subOpenId,
-                "token": base64.b64encode(self.activeAccount.openToken.encode()).decode(),
-                "login_channel": self.channel_name,
-                "udid": fd["udid"],
-                "app_channel": self.channel_name,
-                "sdk_version": "4.7.2.0",
-                "jf_game_id": getShortGameId(game_id),
-                "pay_channel": self.channel_name,
-                "extra_data": "",
-                "extra_unisdk_data": self._build_extra_unisdk_data(),
-                "gv": "157",
-                "gvn": "1.5.80",
-                "cv": "a1.5.0",
-            }
-            return res
 
         if not self.is_token_valid():
             if not interactive:
@@ -356,7 +227,7 @@ class vivoChannel(channelmgr.channel):
                 def _on_login_done(success):
                     try:
                         if success is True and self.is_token_valid():
-                            result = _build_unisdk_data()
+                            result = self._build_unisdk_data(game_id)
                         else:
                             result = success
                     except Exception as error:
@@ -376,7 +247,7 @@ class vivoChannel(channelmgr.channel):
                 return False
 
         try:
-            result = _build_unisdk_data()
+            result = self._build_unisdk_data(game_id)
         except Exception as error:
             if on_complete is None:
                 raise

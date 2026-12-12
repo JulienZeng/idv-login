@@ -138,19 +138,21 @@ jobs:
           path: build-reports/windows-qt-size.json
           if-no-files-found: warn
 
-      - name: Check staged OPPO multi-account import
+      - name: Check staged OPPO and vivo multi-account imports
         timeout-minutes: 3
         run: |
-          .\dist\python-embed\python.exe -B -u -X faulthandler tools/smoke_windows_oppo_import.py
+          .\dist\python-embed\python.exe -B -u -X faulthandler tools/smoke_windows_subaccounts.py
           if ($LASTEXITCODE -ne 0) { throw "OPPO import smoke check failed ($LASTEXITCODE)" }
+          .\dist\python-embed\python.exe -B -u -X faulthandler tools/smoke_windows_subaccounts.py --vivo
+          if ($LASTEXITCODE -ne 0) { throw "vivo import smoke check failed ($LASTEXITCODE)" }
         shell: pwsh
 
-      - name: Archive OPPO dialog check
+      - name: Archive subaccount dialog checks
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-oppo-dialog
-          path: build-reports/oppo-subaccounts-dialog.png
+          name: windows-subaccount-dialogs
+          path: build-reports/*-subaccounts-dialog.png
           if-no-files-found: warn
 
       - name: Install Inno Setup

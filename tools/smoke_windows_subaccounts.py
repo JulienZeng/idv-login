@@ -1,4 +1,4 @@
-"""Exercise staged OPPO import and native selection with synthetic credentials.
+"""Exercise staged OPPO and vivo imports and native selection with synthetic credentials.
 
 Never starts main.py, changes system settings or contacts a channel service.
 """
@@ -21,12 +21,15 @@ from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QListWidget
 
 
 def main():
+    vivo = "--vivo" in sys.argv
+    channel, provider = ("nearme_vivo", "vivo") if vivo else ("oppo", "OPPO")
+    title = f"保存 {provider} 小号"
     app = QApplication([])
     app.setQuitOnLastWindowClosed(False)
     app.setProperty('_main_loop_running', True)
     if sys.platform == 'win32':
         assert app.platformName() == 'windows'
-    with tempfile.TemporaryDirectory(prefix='idv-oppo-smoke-') as directory:
+    with tempfile.TemporaryDirectory(prefix='idv-subaccounts-smoke-') as directory:
         record_path = Path(directory) / 'channels.json'
         config = {'FP_CHANNEL_RECORD': str(record_path), 'FP_WORKDIR': directory}
         genv = SimpleNamespace(get=lambda key, default=None: config.get(key, default),
@@ -41,16 +44,44 @@ def main():
             def webLogin(self, *, on_complete, **kwargs):
                 QTimer.singleShot(0, lambda: on_complete(response))
 
+        class VivoLogin:
+            def __init__(self, package):
+                self.cookies = {}
+                self.cookieRecords = None
+
+            def webLogin(self, cookies, on_complete=None, **kwargs):
+                if on_complete:
+                    self.cookies = {"fixture": "parent"}
+                    self.cookieRecords = [{"name": "fixture", "value": "parent"}]
+                else:
+                    assert cookies == {"fixture": "parent"}
+                    if sys.platform == "win32":
+                        assert kwargs["cookie_records"] == [{"name": "fixture", "value": "parent"}]
+                data = dict(openId="fixture-parent", nickName="vivo",
+                            subAccounts=[dict(subOpenId=a["account_id"], nickName=a["account_name"])
+                                         for a in accounts])
+                if on_complete:
+                    QTimer.singleShot(0, lambda: on_complete(data))
+                else:
+                    return data
+
+            def loginSubAccount(self, selected):
+                worker_threads.append(threading.get_ident())
+                assert self.cookies == {"fixture": "parent"}
+                return "token-" + selected
+
         with patch.dict(sys.modules, {
             'envmgr': SimpleNamespace(genv=genv),
             'logutil': SimpleNamespace(setup_logger=lambda: Mock(), user_notice=Mock(), safe_exception=Mock()),
             'cloudRes': SimpleNamespace(CloudRes=Mock()),
             'cloudSync': SimpleNamespace(CloudSyncManager=Mock()),
+            'channelHandler.vivoLogin.vivoChannel': SimpleNamespace(VivoLogin=VivoLogin),
             'channelHandler.oppoLogin.oppoChannel': SimpleNamespace(OppoLogin=Login),
         }):
             import app_state
             from channelmgr import ChannelManager
             from channelHandler.oppoChannelHandler import oppoChannel
+            from channelHandler.vivoChannelHandler import vivoChannel
             from channelHandler import channelUtils
             from local_handler import LocalRequestHandler
             from buildinfo import VERSION
@@ -85,13 +116,13 @@ def main():
                     return
                 timer.stop()
                 try:
-                    assert dialog.windowTitle() == '保存 OPPO 小号'
+                    assert dialog.windowTitle() == title
                     lst = dialog.findChild(QListWidget)
                     assert lst.count() == 2
                     for i in range(lst.count()):
                         lst.item(i).setCheckState(Qt.CheckState.Checked)
                     shown.append(dialog.windowTitle())
-                    output = Path('build-reports/oppo-subaccounts-dialog.png')
+                    output = Path(f'build-reports/{provider.lower()}-subaccounts-dialog.png')
                     output.parent.mkdir(parents=True, exist_ok=True)
                     assert dialog.grab().save(str(output))
                     dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
@@ -105,7 +136,7 @@ def main():
                  patch.object(channelUtils, '_get_my_ip', return_value='127.0.0.1'), \
                  patch.object(channelUtils, 'postSignedData', return_value={
                      'unisdk_login_json': base64.b64encode(b'{"username":"fixture"}').decode()}):
-                status, _, body = handler.handle_simple('/_idv-login/import', args={'channel': 'oppo', 'game_id': 'h55'})
+                status, _, body = handler.handle_simple('/_idv-login/import', args={'channel': channel, 'game_id': 'h55'})
                 task = json.loads(body)
                 assert status == 200 and task['status'] == 'pending'
                 deadline = time.monotonic() + 20
@@ -114,16 +145,21 @@ def main():
                     time.sleep(.01)
                 status, _, body = handler.handle_simple('/_idv-login/import-status', args={'task_id': task['task_id']})
                 assert status == 200 and json.loads(body) == {'status': 'done', 'success': True}, errors
-                assert shown == ['保存 OPPO 小号'] and not errors
+                assert shown == [title] and not errors
                 assert worker_threads and all(t != main_thread for t in worker_threads)
                 saved = json.loads(record_path.read_text(encoding='utf-8'))
                 assert len(saved) == 2 and len({r['uuid'] for r in saved}) == 2
-                restored = [oppoChannel.from_dict(r).restore_common(r) for r in saved]
+                adapter = vivoChannel if vivo else oppoChannel
+                restored = [adapter.from_dict(r).restore_common(r) for r in saved]
+                if vivo:
+                    assert [r.chosenAccount for r in restored] == ['fixture-A', 'fixture-B']
+                    assert [r.name for r in restored] == ['vivo-小号 A', 'vivo-小号 B']
+                    assert len(worker_threads) == 2
                 assert [r.request_unisdk('h55', force=True)['user_id'] for r in restored] == ['fixture-A', 'fixture-B']
             timer.stop()
             status, _, body = handler.handle_simple('/_idv-login/health')
             assert status == 200 and json.loads(body)['version'] == VERSION
-            print('PASS: staged import route, browser completion, visible A/B checkboxes, two persisted rows and separate restored logins')
+            print(f'PASS: {provider} staged import route, browser completion, visible A/B checkboxes, two persisted rows and separate restored logins')
             print('PASS: compatible package version and background credential preparation')
 
 

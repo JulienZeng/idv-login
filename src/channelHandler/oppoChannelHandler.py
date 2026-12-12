@@ -558,63 +558,8 @@ class oppoChannel(channelmgr.channel):
                  "extra_data": extra_data, "realname": realname}, accounts)
 
     def _select_accounts(self, accounts, *, multiple=False):
-        from PyQt6.QtCore import Qt, QTimer
-        from PyQt6.QtWidgets import (
-            QApplication, QDialog, QDialogButtonBox, QLabel, QListWidget,
-            QListWidgetItem,
-        )
-        from native_ui.dialogs import configure_account_list, dialog_layout, primary_button
-
-        app_inst = QApplication.instance()
-        if app_inst is None:
-            import sys
-            app_inst = QApplication(sys.argv)
-        dialog = QDialog(QApplication.activeWindow())
-        dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
-        dialog.setWindowTitle("保存 OPPO 小号" if multiple else "选择 OPPO 小号")
-        layout = dialog_layout(dialog)
-        hint = QLabel(f"当前游戏返回 {len(accounts)} 个小号。勾选要保存的小号（可多选），每个小号将单独显示在登录页。"
-                      if multiple else "请选择此条记录要绑定的小号：")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        lst = QListWidget(dialog)
-        configure_account_list(lst, len(accounts))
-        for index, label in enumerate(_account_labels(accounts)):
-            item = QListWidgetItem(label, lst)
-            if multiple:
-                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                item.setCheckState(Qt.CheckState.Checked if index == 0 else Qt.CheckState.Unchecked)
-        lst.setCurrentRow(0)
-        layout.addWidget(lst)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.layout().setSpacing(8)
-        ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        primary_button(ok)
-        ok.setText("保存所选小号" if multiple else "确认")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
-        if multiple:
-            lst.itemChanged.connect(lambda _: ok.setEnabled(any(
-                lst.item(i).checkState() == Qt.CheckState.Checked for i in range(lst.count()))))
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        self._active_dialog = dialog
-        def foreground():
-            if self._active_dialog is dialog:
-                dialog.raise_()
-                dialog.activateWindow()
-        QTimer.singleShot(0, foreground)
-        try:
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                return None
-            if multiple:
-                return [account for index, account in enumerate(accounts)
-                        if lst.item(index).checkState() == Qt.CheckState.Checked]
-            row = lst.currentRow()
-            return [accounts[row]] if 0 <= row < len(accounts) else None
-        finally:
-            self._active_dialog = None
-            dialog.deleteLater()
+        from channelHandler.subaccounts import select_accounts
+        return select_accounts(self, "OPPO", accounts, _account_labels(accounts), multiple=multiple)
 
     def _bind_account(self, account, game_id, label):
         account_id = str(account.get("account_id") or "").strip()
@@ -658,6 +603,8 @@ class oppoChannel(channelmgr.channel):
 
     def prepare_import_records(self, on_complete=None):
         """Fetch and issue off the GUI thread; show the selection on the GUI thread."""
+        from channelHandler.subaccounts import run_worker
+
         def select(result):
             if result is None or result is False or isinstance(result, Exception):
                 return on_complete(result) if on_complete else result
@@ -674,15 +621,6 @@ class oppoChannel(channelmgr.channel):
                 run_worker(lambda: self._prepare_selected_import_records(accounts, selected), on_complete)
                 return None
             return self._prepare_selected_import_records(accounts, selected)
-
-        def run_worker(operation, deliver):
-            def worker():
-                try:
-                    result = operation()
-                except Exception as error:
-                    result = error
-                app_state.run_on_main_thread(lambda: deliver(result))
-            threading.Thread(target=worker, name='oppo-subaccounts', daemon=True).start()
 
         fetch = lambda: self._get_gamesdk_accounts(getShortGameId(self.game_id), interactive=False)
         if on_complete:
